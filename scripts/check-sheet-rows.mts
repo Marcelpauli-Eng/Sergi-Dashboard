@@ -15,7 +15,7 @@
  */
 
 import assert from "node:assert/strict";
-import { construirComandes } from "../lib/sheet-rows.ts";
+import { construirComandes, filaDeTitols } from "../lib/sheet-rows.ts";
 
 const CABECERA = ["Nº Comanda", "Client", "Adreça", "Població", "Mides"];
 const fila = (id: string, client = "", adreca = "", mides = "") => [
@@ -215,6 +215,27 @@ const fila = (id: string, client = "", adreca = "", mides = "") => [
     assert.equal(orders[0].lat, null);
     assert.equal(orders[0].geoAddress, "Carrer Inventat, 99, 08500 Vic");
   }
+}
+
+// El DIC 26 de la oficina: una tabla de Google Sheets con la fila 1 en
+// blanco y los títulos en la 2. Se leía la 1 y salía "faltan columnas", y
+// no se sincronizaba ninguna bossa.
+{
+  const files = [[], CABECERA, fila("901", "CASA", "Carrer Gran 1"), fila("902", "ALTRA", "Carrer Nou 2")];
+  assert.equal(filaDeTitols(files), 1);
+  const { orders, filaTitols } = construirComandes(files);
+  assert.equal(filaTitols, 2, "los títulos están en la fila 2 de la hoja");
+  assert.equal(orders.length, 2);
+  // El número de fila es el de la hoja, no el de después de los títulos:
+  // es donde se escribe al marcarla entregada.
+  assert.equal(orders[0].rowNumber, 3);
+  assert.equal(orders[1].rowNumber, 4);
+
+  // Una fila 1 con solo espacios cuenta como vacía.
+  assert.equal(filaDeTitols([["", "  "], CABECERA]), 1);
+  // Y lo de siempre sigue igual.
+  assert.equal(construirComandes([CABECERA, fila("1", "A", "B")]).filaTitols, 1);
+  assert.equal(filaDeTitols([[], []]), -1);
 }
 
 console.log("✓ lib/sheet-rows.ts — cada fila del full és una entrega");

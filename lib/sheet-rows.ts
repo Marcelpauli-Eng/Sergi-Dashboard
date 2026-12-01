@@ -34,6 +34,20 @@ export interface FilaDescartada {
 }
 
 /**
+ * Dónde están los títulos: la primera fila con algo escrito. Índice desde 0,
+ * o -1 si no hay ninguna.
+ *
+ * Casi siempre la primera. Pero la oficina montó DIC 26 como una tabla de
+ * Google Sheets que empieza en la fila 2, con la 1 en blanco encima: con los
+ * títulos buscados solo en la 1 salía "faltan columnas: Nº Comanda, Adreça"
+ * y no se sincronizaba ninguna bossa. Borrar esa fila desde la app no vale:
+ * si dos móviles sincronizan a la vez, el segundo borra la cabecera.
+ */
+export function filaDeTitols(rows: unknown[][]): number {
+  return rows.findIndex((fila) => (fila ?? []).some((c) => String(c ?? "").trim() !== ""));
+}
+
+/**
  * Las filas de la hoja, ya normalizadas en comandas.
  *
  * Está aparte de `readSheet` —y exportada— porque aquí vive lo que hay que
@@ -45,8 +59,11 @@ export function construirComandes(rows: unknown[][]): {
   orders: Order[];
   headerMap: Partial<Record<ColumnKey, number>>;
   skipped: FilaDescartada[];
+  /** En qué fila están los títulos, contando desde 1. Ver `filaDeTitols`. */
+  filaTitols: number;
 } {
-  const headerRow = (rows[0] ?? []).map((cell) => String(cell ?? ""));
+  const titols = Math.max(0, filaDeTitols(rows));
+  const headerRow = (rows[titols] ?? []).map((cell) => String(cell ?? ""));
   const headerMap = mapHeaders(headerRow);
 
   const missing = REQUIRED_COLUMNS.filter((key) => headerMap[key] === undefined);
@@ -71,9 +88,11 @@ export function construirComandes(rows: unknown[][]): {
   const hasDriverId = headerMap["driverId"] !== undefined;
   const hasDate = headerMap["date"] !== undefined;
 
-  for (let i = 1; i < rows.length; i++) {
+  for (let i = titols + 1; i < rows.length; i++) {
     const row = rows[i] ?? [];
-    const rowNumber = i + 1; // Sheets numera desde 1 y la fila 1 es la cabecera.
+    // Sheets numera desde 1. `i` cuenta desde la fila 1 del full aunque los
+    // títulos estén más abajo, así que el número sigue siendo el de la hoja.
+    const rowNumber = i + 1;
 
     const id = text(cell(row, "id"));
     const address = text(cell(row, "address"));
@@ -215,5 +234,5 @@ export function construirComandes(rows: unknown[][]): {
     orders.push(fila);
   }
 
-  return { orders, headerMap, skipped };
+  return { orders, headerMap, skipped, filaTitols: titols + 1 };
 }

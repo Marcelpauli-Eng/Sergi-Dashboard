@@ -6,6 +6,7 @@
 import "server-only";
 import { googleAccessToken } from "../google-auth";
 import { env } from "../env";
+import { filaDeTitols } from "../sheet-rows.ts";
 
 const API = "https://sheets.googleapis.com/v4/spreadsheets";
 
@@ -50,6 +51,26 @@ export async function sheetsFetch(
   }
 
   return response.json();
+}
+
+/**
+ * La fila de títulos de una pestaña, esté en la fila que esté.
+ *
+ * Para copiarla a un full nuevo. Leer solo la fila 1 de un mes montado como
+ * tabla con la 1 en blanco (el DIC 26 de la oficina) daba una cabecera vacía,
+ * y el full nuevo se quedaba sin títulos. Con mirar las diez primeras basta.
+ */
+export async function llegirCapcalera(
+  tab: string,
+  spreadsheetId?: string,
+): Promise<unknown[]> {
+  const data = (await sheetsFetch(
+    `/values/${encodeURIComponent(range("1:10", tab))}`,
+    undefined,
+    spreadsheetId,
+  )) as { values?: unknown[][] };
+  const files = data.values ?? [];
+  return files[filaDeTitols(files)] ?? [];
 }
 
 /**

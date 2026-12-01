@@ -10,7 +10,7 @@ import { env } from "../env";
 import { today } from "../dates";
 import { noTabFoundMessage, parseTabMonth, pestanyaACrear, planDelFull } from "../sheet-tab";
 import { type BossaClient, TAB_CLIENTS, bossesDeClients } from "../clients.ts";
-import { listSheetTabs, range, sheetsFetch } from "./api";
+import { listSheetTabs, llegirCapcalera, range, sheetsFetch } from "./api";
 
 /**
  * Un documento de comandas.
@@ -218,11 +218,9 @@ export async function assegurarPestanya(origen: Origen, full: string): Promise<v
   const [de, pestanya] = pla.cabeceraDe
     ? [origen, pla.cabeceraDe]
     : [origenPrincipal(), full];
-  const cabecera = (await sheetsFetch(
-    `/values/${encodeURIComponent(range("1:1", pestanya))}`,
-    undefined,
-    de.sheetId,
-  )) as { values?: unknown[][] };
+  // La cabecera se escribe en la fila 1 del full nuevo, aunque en el de
+  // origen esté más abajo: el nuevo lo crea la app y empieza limpio.
+  const cabecera = await llegirCapcalera(pestanya, de.sheetId);
 
   try {
     await sheetsFetch(
@@ -250,7 +248,7 @@ export async function assegurarPestanya(origen: Origen, full: string): Promise<v
 
   await sheetsFetch(
     `/values/${encodeURIComponent(range("A1", pla.titol))}?valueInputOption=RAW`,
-    { method: "PUT", body: JSON.stringify({ values: [cabecera.values?.[0] ?? []] }) },
+    { method: "PUT", body: JSON.stringify({ values: [cabecera] }) },
     origen.sheetId,
   );
   console.warn(`Creado el full "${pla.titol}" en "${origen.nom}".`);
