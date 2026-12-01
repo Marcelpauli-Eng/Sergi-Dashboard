@@ -245,9 +245,17 @@ export default function Dashboard({
    */
   const [avisEndarreridesTancat, setAvisEndarreridesTancat] = useState(false);
 
-  const fetchTabs = useCallback(async () => {
-    if (tabs.length > 0) return;
-    setLoadingTabs(true);
+  /**
+   * Pide la lista de fulls.
+   *
+   * Se vuelve a pedir cada vez que se abre el menú ☰: antes se pedía una vez
+   * y ya no se tocaba, y con la app abierta de un día para otro el mes que la
+   * oficina acababa de crear no salía hasta cerrarla del todo. `silenciosa`
+   * es para esas veces: deja a la vista la lista que ya hay mientras llega la
+   * nueva, en vez de las siluetas de carga.
+   */
+  const fetchTabs = useCallback(async (silenciosa = false) => {
+    if (!silenciosa) setLoadingTabs(true);
     try {
       const res = await fetch("/api/sheets/tabs");
       if (res.ok) {
@@ -257,13 +265,13 @@ export default function Dashboard({
     } catch {
       // Silenciar si no hay red
     } finally {
-      setLoadingTabs(false);
+      if (!silenciosa) setLoadingTabs(false);
     }
-  }, [tabs.length]);
+  }, []);
 
   // En pantalla grande el selector de fulls vive en la barra lateral, así
   // que la lista hace falta desde el primer pintado y no solo al abrir el
-  // menú ☰. `fetchTabs` ya se guarda de pedirla dos veces.
+  // menú ☰.
   useEffect(() => {
     // Aplazada un tick, como el primer `sync`: pedirla dentro del cuerpo del
     // efecto encadenaría un render de más nada más montar.
@@ -798,7 +806,7 @@ export default function Dashboard({
               type="button"
               onClick={() => {
                 setMenuOpen((v) => !v);
-                if (!menuOpen) void fetchTabs();
+                if (!menuOpen) void fetchTabs(tabs.length > 0);
               }}
               className="pressable flex size-9 items-center justify-center rounded-full bg-muted text-primary lg:hidden"
               aria-label="Menú"
