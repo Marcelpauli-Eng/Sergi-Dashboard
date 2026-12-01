@@ -17,8 +17,10 @@ import {
   COLUMNS,
 } from "../lib/sheet-schema.ts";
 import {
+  capcaleraPerFullBuit,
   findLatestTabUpTo,
   findMonthTab,
+  fullsDelSelector,
   parseTabMonth,
   pestanyaACrear,
   planDelFull,
@@ -169,6 +171,49 @@ import {
   // Y el orden dentro del documento da igual.
   assert.equal(findLatestTabUpTo(["JUL 26", "MAI 26", "JUNY 26"], "2026-08"), "JUL 26");
   assert.equal(findLatestTabUpTo(["Resum", "Factures"], "2026-08"), null);
+}
+
+// ── Qué fulls salen en el selector ───────────────────────────────────────
+// Mandaba el orden del documento: con "DIC 26" colocada antes que trece
+// meses viejos, el recorte a doce la dejaba fuera y no se podía elegir.
+{
+  const vells = [
+    "NOV 25", "DIC 25", "GEN 26", "FEB 26", "MAR 26", "ABR 26",
+    "MAI 26", "JUNY 26", "JUL 26", "AGO 26", "SET 26", "OCT 26", "NOV 26",
+  ];
+  const fulls = fullsDelSelector(["DIC 26", ...vells], "2026-12");
+  assert.equal(fulls.length, 12);
+  assert.equal(fulls.at(-1), "DIC 26");
+  // Del más viejo al más nuevo, que es lo que el menú da la vuelta.
+  assert.deepEqual(fulls.slice(0, 2), ["GEN 26", "FEB 26"]);
+
+  // Una pestaña que no es un mes al final del documento no se come el sitio
+  // del mes en curso.
+  const ambResum = fullsDelSelector([...vells, "DIC 26", "Resum"], "2026-12");
+  assert.ok(ambResum.includes("DIC 26"));
+  assert.ok(ambResum.includes("Resum"));
+  assert.equal(ambResum.at(-1), "DIC 26");
+
+  // Los meses ya creados por delante también salen: son a los que se pasan
+  // las comandas del mes que viene.
+  assert.deepEqual(fullsDelSelector(["NOV 26", "GEN 27", "DIC 26"], "2026-12"), [
+    "NOV 26",
+    "DIC 26",
+    "GEN 27",
+  ]);
+
+  // Un documento sin meses se queda como está.
+  assert.deepEqual(fullsDelSelector(["Comandes"], "2026-12"), ["Comandes"]);
+}
+
+// ── La cabecera de un full en blanco ─────────────────────────────────────
+{
+  const tabs = ["OCT 26", "NOV 26", "DIC 26", "Resum"];
+  assert.equal(capcaleraPerFullBuit(tabs, "DIC 26"), "NOV 26");
+  // Nunca de sí mismo, ni de un mes posterior.
+  assert.equal(capcaleraPerFullBuit(["DIC 26", "GEN 27"], "DIC 26"), null);
+  // Una pestaña que no dice de qué mes es no se rellena.
+  assert.equal(capcaleraPerFullBuit(tabs, "Resum"), null);
 }
 
 // ── El mes que le falta al segundo documento ─────────────────────────────

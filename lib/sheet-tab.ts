@@ -239,6 +239,55 @@ export function findLatestTabUpTo(tabs: string[], month: string): string | null 
 }
 
 /**
+ * Qué fulls enseña el selector, del más viejo al más nuevo.
+ *
+ * Antes eran "las doce últimas pestañas" en el orden en que estuvieran
+ * colocadas en el documento, dando por hecho que ese orden era el del
+ * calendario. Basta con que la oficina deje una pestaña en otro sitio —o
+ * tenga alguna que no es un mes al final— para que el mes en curso se quede
+ * fuera: "DIC 26" no salía en "Tria un full" y no había forma de elegirlo ni
+ * de mover comandas ahí.
+ *
+ * Ahora manda el mes que dice el nombre: los `maxim` más recientes hasta el
+ * de `avui` ("AAAA-MM"), más los que ya estén creados por delante, que son
+ * justo los que se buscan para pasar una comanda al mes que viene. Las que
+ * no dicen de qué mes son ("Resum", o un "Comandes" único) no cuentan para
+ * el tope y van delante, en el orden del documento.
+ */
+export function fullsDelSelector(tabs: string[], avui: string, maxim = 12): string[] {
+  const senseMes: string[] = [];
+  const ambMes: { tab: string; mes: string; posicio: number }[] = [];
+  tabs.forEach((tab, posicio) => {
+    const mes = parseTabMonth(tab);
+    if (mes === null) senseMes.push(tab);
+    else ambMes.push({ tab, mes, posicio });
+  });
+  // Dos pestañas del mismo mes ("NOV 26" y su copia) quedan como estaban.
+  ambMes.sort((a, b) => a.mes.localeCompare(b.mes) || a.posicio - b.posicio);
+
+  const finsAvui = ambMes.filter((e) => e.mes <= avui).slice(-maxim);
+  const perDavant = ambMes.filter((e) => e.mes > avui);
+  return [...senseMes, ...[...finsAvui, ...perDavant].map((e) => e.tab)];
+}
+
+/**
+ * De qué pestaña copiar la cabecera de un full que está en blanco.
+ *
+ * La oficina estrena el mes creando la pestaña vacía, sin ni la fila de
+ * títulos. La cabecera se saca del mes anterior más reciente del mismo
+ * documento, que es lo que haría la oficina a mano. `null` si `full` no dice
+ * de qué mes es —una "Resum" en blanco no se rellena— o no hay ninguno antes.
+ */
+export function capcaleraPerFullBuit(tabs: string[], full: string): string | null {
+  const mes = parseTabMonth(full);
+  if (!mes) return null;
+  return findLatestTabUpTo(
+    tabs.filter((tab) => tab !== full),
+    mes,
+  );
+}
+
+/**
  * Qué pestaña hay que crear en el segundo documento para apuntar ahí una
  * comanda del mes de `full` (una pestaña del documento de siempre).
  *

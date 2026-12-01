@@ -12,7 +12,8 @@ import { columnLetter, filaNovaComanda, text } from "../sheet-cells.ts";
 import { type ColumnKey, MANAGED_COLUMNS, canonicalHeader, normalizeHeader } from "../sheet-schema";
 import { construirComandes } from "../sheet-rows.ts";
 import { type DeliveryRecord, type Order } from "../types";
-import { idPestanya, range, sheetsFetch } from "./api";
+import { capcaleraPerFullBuit } from "../sheet-tab";
+import { idPestanya, listSheetTabs, range, sheetsFetch } from "./api";
 import { type Origen, assegurarPestanya, origenDe, origenPrincipal, origens, resolverPestanya } from "./bosses";
 import { asegurarTab, docFacturas } from "./document-privat";
 import { writeImportes } from "./imports";
@@ -73,12 +74,7 @@ export async function readSheet(
     origen.sheetId,
   )) as { values?: unknown[][] };
 
-  const rows = data.values ?? [];
-  if (rows.length === 0) {
-    throw new Error(
-      `La pestaña "${tab}" está vacía. Comprueba el nombre de la pestaña.`,
-    );
-  }
+  const rows = data.values?.length ? data.values : await estrenarFull(tab, origen);
 
   const { orders, headerMap, skipped } = construirComandes(rows);
   for (const order of orders) {
@@ -91,6 +87,43 @@ export async function readSheet(
     if (origen.client?.trim()) order.billingClient = origen.client.trim();
   }
   return { orders, headerMap, skipped, sheetTab: tab, origen, files: rows.length };
+}
+
+/**
+ * Un full en blanco se estrena con la cabecera de su mes anterior.
+ *
+ * La oficina crea la pestaña del mes nuevo vacía —"DIC 26" sin ni la fila de
+ * títulos— y la llena al apuntar la primera comanda. Hasta entonces el full
+ * no se podía abrir ni recibir comandas movidas: "está vacía" y nada más.
+ * Es lo mismo que `assegurarPestanya` hace con el segundo documento: solo la
+ * fila de cabecera, nunca comandas.
+ *
+ * Devuelve las filas tal y como quedan: solo esa cabecera.
+ */
+async function estrenarFull(tab: string, origen: Origen): Promise<unknown[][]> {
+  const font = capcaleraPerFullBuit(await listSheetTabs(origen.sheetId), tab);
+  const capcalera = font
+    ? (
+        (await sheetsFetch(
+          `/values/${encodeURIComponent(range("1:1", font))}`,
+          undefined,
+          origen.sheetId,
+        )) as { values?: unknown[][] }
+      ).values?.[0] ?? []
+    : [];
+  if (capcalera.length === 0) {
+    throw new Error(
+      `La pestaña "${tab}" está vacía. Comprueba el nombre de la pestaña.`,
+    );
+  }
+
+  await sheetsFetch(
+    `/values/${encodeURIComponent(range("A1", tab))}?valueInputOption=RAW`,
+    { method: "PUT", body: JSON.stringify({ values: [capcalera] }) },
+    origen.sheetId,
+  );
+  console.warn(`Estrenado el full "${tab}" con la cabecera de "${font}".`);
+  return [capcalera];
 }
 
 /**
