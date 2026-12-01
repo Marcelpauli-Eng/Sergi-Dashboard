@@ -188,11 +188,13 @@ import {
   assert.deepEqual(fulls.slice(0, 2), ["GEN 26", "FEB 26"]);
 
   // Una pestaña que no es un mes al final del documento no se come el sitio
-  // del mes en curso.
-  const ambResum = fullsDelSelector([...vells, "DIC 26", "Resum"], "2026-12");
-  assert.ok(ambResum.includes("DIC 26"));
-  assert.ok(ambResum.includes("Resum"));
+  // del mes en curso, ni sale: los meses sin año de 2025 de la oficina
+  // llenaban la rejilla de fulls que nadie busca.
+  const ambResum = fullsDelSelector(["MARÇ", "ABRIL", ...vells, "DIC 26", "Resum"], "2026-12");
+  assert.equal(ambResum.length, 12);
   assert.equal(ambResum.at(-1), "DIC 26");
+  assert.ok(!ambResum.includes("Resum"));
+  assert.ok(!ambResum.includes("MARÇ"));
 
   // Los meses ya creados por delante también salen: son a los que se pasan
   // las comandas del mes que viene.

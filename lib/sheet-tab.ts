@@ -250,9 +250,12 @@ export function findLatestTabUpTo(tabs: string[], month: string): string | null 
  *
  * Ahora manda el mes que dice el nombre: los `maxim` más recientes hasta el
  * de `avui` ("AAAA-MM"), más los que ya estén creados por delante, que son
- * justo los que se buscan para pasar una comanda al mes que viene. Las que
- * no dicen de qué mes son ("Resum", o un "Comandes" único) no cuentan para
- * el tope y van delante, en el orden del documento.
+ * justo los que se buscan para pasar una comanda al mes que viene.
+ *
+ * Las que no dicen de qué mes son se quedan fuera si hay alguna que sí: en
+ * el documento de la oficina son "MARÇ", "ABRIL", "MAIG" y "JUNY" de 2025,
+ * que sin año no se saben colocar y no hay nadie que las busque. Solo un
+ * documento sin ningún mes ("Comandes" a secas) enseña las suyas.
  */
 export function fullsDelSelector(tabs: string[], avui: string, maxim = 12): string[] {
   const senseMes: string[] = [];
@@ -265,9 +268,11 @@ export function fullsDelSelector(tabs: string[], avui: string, maxim = 12): stri
   // Dos pestañas del mismo mes ("NOV 26" y su copia) quedan como estaban.
   ambMes.sort((a, b) => a.mes.localeCompare(b.mes) || a.posicio - b.posicio);
 
+  if (ambMes.length === 0) return senseMes;
+
   const finsAvui = ambMes.filter((e) => e.mes <= avui).slice(-maxim);
   const perDavant = ambMes.filter((e) => e.mes > avui);
-  return [...senseMes, ...[...finsAvui, ...perDavant].map((e) => e.tab)];
+  return [...finsAvui, ...perDavant].map((e) => e.tab);
 }
 
 /**
