@@ -22,6 +22,7 @@ import {
   type ColumnKey,
 } from "../lib/sheet-schema.ts";
 import { parseSheetDate, today } from "../lib/dates.ts";
+import { filaDeTitols } from "../lib/sheet-rows.ts";
 import {
   findMonthTab,
   findLatestTabUpTo,
@@ -318,10 +319,11 @@ if (rows.length === 0) {
   fail(`La pestaña "${tab}" está vacía. La fila 1 debe tener las cabeceras.`);
 }
 
-const headerRow = rows[0].map((c) => String(c ?? ""));
+const filaTitols = Math.max(0, filaDeTitols(rows));
+const headerRow = rows[filaTitols].map((c) => String(c ?? ""));
 const headerMap = mapHeaders(headerRow);
 
-console.log(`\nCabeceras encontradas en la fila 1:`);
+console.log(`\nCabeceras encontradas en la fila ${filaTitols + 1}:`);
 dim(headerRow.map((h, i) => `${columnLetter(i)}="${h}"`).join("  "));
 
 console.log(`\nColumnas que la app necesita:`);
@@ -360,7 +362,7 @@ if (missingRequired > 0) {
 
 // ── 6. Datos de muestra ───────────────────────────────────────────────────
 
-const dataRows = rows.slice(1).filter((r) => r.some((c) => String(c ?? "") !== ""));
+const dataRows = rows.slice(filaTitols + 1).filter((r) => r.some((c) => String(c ?? "") !== ""));
 console.log(`\n${dataRows.length} fila(s) de datos.`);
 
 const cell = (row: unknown[], key: ColumnKey) => {

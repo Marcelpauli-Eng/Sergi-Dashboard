@@ -10,10 +10,10 @@ import { type ImporteEntrada } from "../importes.ts";
 import { type AvisEntrada, CABECERA_AVISOS, TAB_AVISOS, filesAvisos } from "../avisos.ts";
 import { columnLetter, filaNovaComanda, text } from "../sheet-cells.ts";
 import { type ColumnKey, MANAGED_COLUMNS, canonicalHeader, normalizeHeader } from "../sheet-schema";
-import { construirComandes } from "../sheet-rows.ts";
+import { construirComandes, filaDeTitols } from "../sheet-rows.ts";
 import { type DeliveryRecord, type Order } from "../types";
 import { capcaleraPerFullBuit } from "../sheet-tab";
-import { idPestanya, listSheetTabs, range, sheetsFetch } from "./api";
+import { idPestanya, listSheetTabs, llegirCapcalera, range, sheetsFetch } from "./api";
 import { type Origen, assegurarPestanya, origenDe, origenPrincipal, origens, resolverPestanya } from "./bosses";
 import { asegurarTab, docFacturas } from "./document-privat";
 import { writeImportes } from "./imports";
@@ -34,6 +34,12 @@ export interface SheetSnapshot {
    * Ver `filaLliure`.
    */
   files: number;
+  /**
+   * La fila de los títulos, contando desde 1. Casi siempre la 1; la 2 en un
+   * full montado como tabla de Google Sheets con una fila en blanco encima.
+   * Lo que se escriba EN la cabecera va aquí (ver `ensureManagedColumns`).
+   */
+  filaTitols: number;
 }
 
 /**
@@ -75,28 +81,10 @@ export async function readSheet(
   )) as { values?: unknown[][] };
 
   const valors = data.values ?? [];
-  const titols = valors.findIndex((fila) => fila.some((c) => String(c ?? "").trim() !== ""));
-  const rows = titols >= 0 ? valors : await estrenarFull(tab, origen);
+  // Los títulos no tienen por qué estar en la fila 1 (ver `filaDeTitols`).
+  const rows = filaDeTitols(valors) >= 0 ? valors : await estrenarFull(tab, origen);
 
-  /*
-    Una fila en blanco encima de los títulos —el DIC 26 de la oficina, con la
-    cabecera en la fila 2— daba un "faltan columnas: Nº Comanda, Adreça" que
-    no decía qué hacer, y tumbaba la sincronización de TODAS las bosses: la
-    comanda de Bricomuebles estaba en su hoja y no salía en la app.
-
-    No se lee la cabecera de otra fila: cinco sitios escriben en la hoja
-    dando por hecho que está en la 1, y equivocarse ahí es escribir en la
-    fila de otro. Se dice dónde está y qué tocar, que es borrar una fila.
-  */
-  if (titols > 0) {
-    throw new ErrorAccionable(
-      `Al full "${tab}" de ${origen.nom}, la fila 1 és buida i els títols són a la fila ` +
-        `${titols + 1}. Esborra ${titols === 1 ? "la fila 1" : `les files 1 a ${titols}`} ` +
-        "del full perquè l'app trobi els títols.",
-    );
-  }
-
-  const { orders, headerMap, skipped } = construirComandes(rows);
+  const { orders, headerMap, skipped, filaTitols } = construirComandes(rows);
   for (const order of orders) {
     if (origen.id) {
       order.id = `${origen.id}:${order.id}`;
@@ -106,7 +94,7 @@ export async function readSheet(
     // factura de otro. Sin código (un solo cliente) no hay nada que separar.
     if (origen.client?.trim()) order.billingClient = origen.client.trim();
   }
-  return { orders, headerMap, skipped, sheetTab: tab, origen, files: rows.length };
+  return { orders, headerMap, skipped, sheetTab: tab, origen, files: rows.length, filaTitols };
 }
 
 /**
@@ -122,15 +110,7 @@ export async function readSheet(
  */
 async function estrenarFull(tab: string, origen: Origen): Promise<unknown[][]> {
   const font = capcaleraPerFullBuit(await listSheetTabs(origen.sheetId), tab);
-  const capcalera = font
-    ? (
-        (await sheetsFetch(
-          `/values/${encodeURIComponent(range("1:1", font))}`,
-          undefined,
-          origen.sheetId,
-        )) as { values?: unknown[][] }
-      ).values?.[0] ?? []
-    : [];
+  const capcalera = font ? await llegirCapcalera(font, origen.sheetId) : [];
   if (capcalera.length === 0) {
     throw new Error(
       `La pestaña "${tab}" está vacía. Comprueba el nombre de la pestaña.`,
@@ -189,8 +169,8 @@ export async function ensureManagedColumns(
 
   if (newHeaders.length === 0) return updated;
 
-  const startCell = `${columnLetter(startIndex)}1`;
-  const endCell = `${columnLetter(nextIndex - 1)}1`;
+  const startCell = `${columnLetter(startIndex)}${snapshot.filaTitols}`;
+  const endCell = `${columnLetter(nextIndex - 1)}${snapshot.filaTitols}`;
 
   await sheetsFetch(
     `/values/${encodeURIComponent(range(`${startCell}:${endCell}`, tab))}` +
@@ -736,11 +716,13 @@ export async function moureComandes(
     )) as { values?: unknown[][] }).values ?? [];
   // Valores formateados, tal y como se ven: fechas e importes se reescriben
   // igual con USER_ENTERED en el mismo documento.
+  // Cada cabecera, en SU fila: un full puede tenerla en la 2 y el otro no.
+  const filaDesti = destiSnapshot.filaTitols;
   const [filesOrigen, [cabDesti = []]] = await Promise.all([
     llegir("A1:ZZ", tabOrigen),
-    llegir("1:1", tabDesti),
+    llegir(`${filaDesti}:${filaDesti}`, tabDesti),
   ]);
-  const cabOrigen = filesOrigen[0] ?? [];
+  const cabOrigen = filesOrigen[snapshot.filaTitols - 1] ?? [];
 
   const columnaDesti = (i: number): number => {
     const clau = (Object.keys(snapshot.headerMap) as ColumnKey[]).find(
