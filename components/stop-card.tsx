@@ -458,6 +458,18 @@ export default function StopCard({
             >
               {stop.customer || stop.address}
             </p>
+            {/* De qué empresa es: en la ruta del día salen todas mezcladas.
+                Solo las de las bosses de clientes (ver `Order.bossa`). */}
+            {stop.bossa && (
+              <span
+                className={cn(
+                  "max-w-[45%] shrink-0 truncate rounded-md bg-primary/10 px-2 py-0.5 font-medium text-primary",
+                  detall ? "text-sm" : "mt-0.5 text-xs",
+                )}
+              >
+                {stop.bossa}
+              </span>
+            )}
             {badgeInfo && (
               <Badge variant={badgeInfo.variant} className={badgeInfo.className}>
                 {badgeInfo.label}

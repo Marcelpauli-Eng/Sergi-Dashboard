@@ -58,6 +58,13 @@ export interface Order {
    * `origens()` en lib/sheets/bosses.ts.
    */
   origen: string;
+  /**
+   * El nombre de su bossa —"Bricomuebles"—, para enseñarlo al lado del
+   * cliente en cada parada. Solo las que NO son del documento de siempre: en
+   * la ruta del día salen todas mezcladas y no había forma de saber de qué
+   * empresa era cada una. Las de la oficina van sin, que son las de siempre.
+   */
+  bossa?: string;
   /** Qué parte de la comanda es esta entrega. 1 cuando no está partida. */
   part: number;
   /** En cuántas partes está partida la comanda. 1 cuando no lo está. */

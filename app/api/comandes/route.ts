@@ -160,14 +160,21 @@ const editarSchema = z.object({
   measures: z.string().trim().max(300).optional(),
   notes: z.string().trim().max(500).optional(),
   lloc: llocSchema.optional(),
+  /*
+    El nº de comanda. Se manda solo si se ha cambiado: cambiarlo mira las
+    facturas y los importes (ver `canviDeCodi`), y eso no se paga en cada
+    corrección de un teléfono.
+  */
+  codi: z.string().trim().max(64).optional(),
 });
 
 /**
  * Corrige los datos de una comanda que ya está en la hoja.
  *
- * El número no se toca: es la clave con la que se guardan el importe y la
- * factura, así que cambiarlo dejaría el precio colgado de una comanda que ya
- * no existe. Para eso, se crea otra.
+ * El número también, desde que se pidió: antes no se dejaba porque es la
+ * clave del importe y de la factura. Ahora el importe se lleva al número
+ * nuevo y, si ya está facturada o tiene varias partes, se dice por qué no
+ * (ver `canviDeCodi` en lib/sheets/comandes.ts).
  */
 export async function PATCH(request: Request) {
   const driver = await getSession();
@@ -184,8 +191,8 @@ export async function PATCH(request: Request) {
     );
   }
 
-  const { id, sheetTab, lloc, ...dades } = parsed.data;
-  if (Object.keys(dades).length === 0) {
+  const { id, sheetTab, lloc, codi, ...dades } = parsed.data;
+  if (Object.keys(dades).length === 0 && codi === undefined) {
     return NextResponse.json({ error: "No hi ha res per canviar" }, { status: 400 });
   }
 
@@ -196,7 +203,7 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    const trobada = await actualitzarComanda(id, dades, sheetTab, lloc);
+    const trobada = await actualitzarComanda(id, dades, sheetTab, lloc, codi);
     if (!trobada) {
       return NextResponse.json(
         { error: `La comanda ${id} ja no és al full` },

@@ -293,6 +293,8 @@ function toStop(
     id: sample.id,
     codi,
     origen,
+    // Igual que `readSheet`: solo las que no son del documento de siempre.
+    ...(origen ? { bossa: "Segon full" } : {}),
     part: sufix ? Number(sufix) : 1,
     parts,
     driverId: DEMO_DRIVER.id,
