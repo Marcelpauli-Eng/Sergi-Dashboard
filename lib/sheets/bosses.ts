@@ -269,21 +269,29 @@ export async function assegurarPestanya(origen: Origen, full: string): Promise<v
  *
  * 1. Se duplica el último mes, justo a su derecha. Se lleva los títulos, el
  *    formato, los desplegables y la tabla tal cual estaban.
- * 2. Si los títulos no estaban en la fila 1, se borran las filas de encima.
- * 3. Se VACÍAN las filas de debajo, no se borran. Una pestaña con una sola
- *    fila no deja escribir a la oficina, y la tabla de Google Sheets se
- *    quedaría sin filas. Vaciar solo quita lo escrito: el formato y los
- *    desplegables se quedan para el mes nuevo.
+ * 2. Se VACÍAN las filas de debajo de los títulos, no se borran. Una pestaña
+ *    con una sola fila no deja escribir a la oficina, y la tabla de Google
+ *    Sheets se quedaría sin filas. Vaciar solo quita lo escrito.
+ * 3. Si los títulos no estaban en la fila 1, se borran las filas de encima.
  *
- * `esperat` es el nombre que enseñaba el botón. Si el que toca ya no es ese
- * —otro móvil lo ha creado mientras tanto— no se crea nada: así un doble
- * toque no crea dos meses seguidos.
+ * Todo en UNA petición, que Google aplica entera o nada. Antes eran varias
+ * seguidas, y un fallo entre duplicar y vaciar dejaba un GEN 27 con todas las
+ * comandas de diciembre dentro: la app las leía como de enero, y volver a
+ * probar decía que ya existía. Para poder vaciar la copia en la misma
+ * petición se le da el número de pestaña nosotros (`newSheetId`).
+ *
+ * `esperat` es el nombre que enseñaba el botón. Si ya existe o ya no es el
+ * que toca, no se crea nada: así un doble toque no crea dos meses.
  *
  * Qué mes y con qué nombre lo decide `seguentFull`, que no habla con Google.
  */
 export async function crearSeguentFull(esperat: string): Promise<{ nom: string; de: string }> {
   const { sheetId } = origenPrincipal();
-  const pla = seguentFull(await listSheetTabs(sheetId, { fresca: true }));
+  const tabs = await listSheetTabs(sheetId, { fresca: true });
+  if (tabs.some((t) => t.trim() === esperat.trim())) {
+    throw new ErrorAccionable(`Ja hi ha un full ${esperat}.`);
+  }
+  const pla = seguentFull(tabs);
   if (!pla) {
     throw new ErrorAccionable("No hi ha cap mes al document del qual copiar els títols.");
   }
@@ -296,35 +304,56 @@ export async function crearSeguentFull(esperat: string): Promise<{ nom: string; 
     );
   }
 
-  const props = (await sheetsFetch(
-    "?fields=sheets.properties(sheetId,title,index)",
-    undefined,
-    sheetId,
-  )) as { sheets?: { properties?: { sheetId?: number; title?: string; index?: number } }[] };
+  const [props, capcalera] = await Promise.all([
+    sheetsFetch("?fields=sheets.properties(sheetId,title,index)", undefined, sheetId) as Promise<{
+      sheets?: { properties?: { sheetId?: number; title?: string; index?: number } }[];
+    }>,
+    sheetsFetch(
+      `/values/${encodeURIComponent(range("1:10", pla.de))}`,
+      undefined,
+      sheetId,
+    ) as Promise<{ values?: unknown[][] }>,
+  ]);
   const font = props.sheets?.find((s) => s.properties?.title === pla.de)?.properties;
   if (font?.sheetId === undefined) throw new ErrorAccionable(`No trobo el full ${pla.de}.`);
+  // La copia es igual que el original: los títols, en la misma fila.
+  const titols = filaDeTitols(capcalera.values ?? []);
+  if (titols < 0) {
+    throw new ErrorAccionable(
+      `${pla.de} no té títols a les primeres files: posa'ls-hi i torna-ho a provar.`,
+    );
+  }
 
-  let nou: number | undefined;
-  try {
-    const resposta = (await sheetsFetch(
-      ":batchUpdate",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          requests: [
-            {
-              duplicateSheet: {
-                sourceSheetId: font.sheetId,
-                insertSheetIndex: (font.index ?? 0) + 1,
-                newSheetName: pla.nom,
-              },
-            },
-          ],
-        }),
+  // Un número de pestaña nuestro, para vaciarla en la misma petición. Si
+  // chocara con uno que ya hay, Google no hace nada y se puede volver a probar.
+  const nou = 100_000_000 + Math.floor(Math.random() * 2_000_000_000);
+  const requests: unknown[] = [
+    {
+      duplicateSheet: {
+        sourceSheetId: font.sheetId,
+        insertSheetIndex: (font.index ?? 0) + 1,
+        newSheetName: pla.nom,
+        newSheetId: nou,
       },
-      sheetId,
-    )) as { replies?: { duplicateSheet?: { properties?: { sheetId?: number } } }[] };
-    nou = resposta.replies?.[0]?.duplicateSheet?.properties?.sheetId;
+    },
+    // Sin `rows`: deja vacío lo escrito y no toca el formato.
+    { updateCells: { range: { sheetId: nou, startRowIndex: titols + 1 }, fields: "userEnteredValue" } },
+  ];
+  if (titols > 0) {
+    requests.push(
+      { deleteDimension: { range: { sheetId: nou, dimension: "ROWS", startIndex: 0, endIndex: titols } } },
+      // La cabecera fija arriba, que con las filas borradas ha subido.
+      {
+        updateSheetProperties: {
+          properties: { sheetId: nou, gridProperties: { frozenRowCount: 1 } },
+          fields: "gridProperties.frozenRowCount",
+        },
+      },
+    );
+  }
+
+  try {
+    await sheetsFetch(":batchUpdate", { method: "POST", body: JSON.stringify({ requests }) }, sheetId);
   } catch (error) {
     if (String(error).includes("already exists")) {
       throw new ErrorAccionable(`Ja hi ha un full ${pla.nom}.`);
@@ -333,44 +362,6 @@ export async function crearSeguentFull(esperat: string): Promise<{ nom: string; 
   } finally {
     oblidarPestanyes(sheetId);
   }
-
-  const capcalera = (await sheetsFetch(
-    `/values/${encodeURIComponent(range("1:10", pla.nom))}`,
-    undefined,
-    sheetId,
-  )) as { values?: unknown[][] };
-  const titols = filaDeTitols(capcalera.values ?? []);
-  if (titols > 0 && nou !== undefined) {
-    await sheetsFetch(
-      ":batchUpdate",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          requests: [
-            {
-              deleteDimension: {
-                range: { sheetId: nou, dimension: "ROWS", startIndex: 0, endIndex: titols },
-              },
-            },
-            {
-              // La cabecera fija arriba, que con las filas borradas ha subido.
-              updateSheetProperties: {
-                properties: { sheetId: nou, gridProperties: { frozenRowCount: 1 } },
-                fields: "gridProperties.frozenRowCount",
-              },
-            },
-          ],
-        }),
-      },
-      sheetId,
-    );
-  }
-
-  await sheetsFetch(
-    `/values/${encodeURIComponent(range("A2:ZZ", pla.nom))}:clear`,
-    { method: "POST", body: "{}" },
-    sheetId,
-  );
   console.warn(`Creat el full "${pla.nom}" a partir de "${pla.de}".`);
   return pla;
 }

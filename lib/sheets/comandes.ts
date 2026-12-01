@@ -13,7 +13,7 @@ import { type ColumnKey, MANAGED_COLUMNS, canonicalHeader, normalizeHeader } fro
 import { construirComandes, filaDeTitols } from "../sheet-rows.ts";
 import { type DeliveryRecord, type Order } from "../types";
 import { capcaleraPerFullBuit } from "../sheet-tab";
-import { idPestanya, listSheetTabs, llegirCapcalera, range, sheetsFetch } from "./api";
+import { idPestanya, listSheetTabs, llegirCapcalera, oblidarPestanyes, range, sheetsFetch } from "./api";
 import { type Origen, assegurarPestanya, origenDe, origenPrincipal, origens, resolverPestanya } from "./bosses";
 import { asegurarTab, docFacturas } from "./document-privat";
 import { readFacturas } from "./factures";
@@ -79,7 +79,22 @@ export async function readSheet(
       `?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`,
     undefined,
     origen.sheetId,
-  )) as { values?: unknown[][] };
+  ).catch((error: unknown) => {
+    /*
+      La pestaña ya no está: la oficina la ha borrado o le ha cambiado el
+      nombre, y el móvil la sigue teniendo elegida. Google contesta un 400
+      "Unable to parse range" que en la pantalla no se entendía; se dice qué
+      ha pasado y qué hacer.
+    */
+    if (String(error).includes("Unable to parse range")) {
+      oblidarPestanyes(origen.sheetId);
+      throw new ErrorAccionable(
+        `El full "${tab}"${origen.id ? ` de ${origen.nom}` : ""} ja no existeix: ` +
+          "l'han esborrat o li han canviat el nom. Tria'n un altre al menú ☰.",
+      );
+    }
+    throw error;
+  })) as { values?: unknown[][] };
 
   const valors = data.values ?? [];
   // Los títulos no tienen por qué estar en la fila 1 (ver `filaDeTitols`).
