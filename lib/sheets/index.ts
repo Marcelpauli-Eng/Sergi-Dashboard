@@ -3,7 +3,7 @@
  */
 export { ErrorQuotaGoogle, listSheetTabs, puedeEscribir } from "./api";
 export type { SheetDoc } from "./api";
-export { origenPrincipal, origensFixos, origens, origenDe } from "./bosses";
+export { crearSeguentFull, origenPrincipal, origensFixos, origens, origenDe } from "./bosses";
 export type { Origen } from "./bosses";
 export { readSheet, ensureManagedColumns, writeDeliveries, crearComanda, actualitzarComanda, moureComandes, esborrarComanda, restaurarComanda, cacheCoordinates } from "./comandes";
 export type { SheetSnapshot, WriteResult, NovaComanda, LlocGuardat, DadesComanda, CoordCacheada } from "./comandes";

@@ -292,6 +292,81 @@ export function capcaleraPerFullBuit(tabs: string[], full: string): string | nul
   );
 }
 
+/** El mes siguiente a "AAAA-MM", con el mismo formato. */
+export function mesSeguent(mes: string): string {
+  const [any, mm] = mes.split("-").map(Number);
+  return mm === 12 ? `${any + 1}-01` : `${any}-${String(mm + 1).padStart(2, "0")}`;
+}
+
+/**
+ * Si el botón del menú puede ofrecer crear `nom` hoy (`avui`, "AAAA-MM").
+ *
+ * Hasta el mes que viene y no más: recién creado enero, el botón ya decía
+ * "+ FEB 27", y dos toques de más eran dos meses vacíos que nadie había
+ * pedido. Un mes atrasado sí: si la oficina no creó noviembre, se crea.
+ */
+export function esPotCrear(nom: string, avui: string): boolean {
+  const mes = parseTabMonth(nom);
+  return mes !== null && mes <= mesSeguent(avui);
+}
+
+/** Cómo se llama cada mes si la oficina no ha usado nunca ese mes. */
+const ABREVIATURES = [
+  "GEN", "FEB", "MAR", "ABR", "MAI", "JUNY", "JUL", "AGO", "SET", "OCT", "NOV", "DES",
+] as const;
+
+/**
+ * El mes que toca crear con el botón del menú, y de cuál se copia.
+ *
+ * Cada mes la oficina creaba la pestaña a mano, y cada vez salía un poco
+ * distinta: DIC 26 con una fila en blanco encima de los títulos, que dejó la
+ * app sin sincronizar. Ahora se crea desde la app copiando el último mes.
+ *
+ * - `de`: el mes más reciente del documento (por su nombre, no por dónde
+ *   esté). Es el que se duplica.
+ * - `nom`: el mes siguiente, escrito como la oficina escribió ese mismo mes
+ *   la última vez —"GEN 26" da "GEN 27"; "DIC 26", "DIC 27"—. Si nunca lo ha
+ *   escrito, "GEN 27" con la abreviatura de `ABREVIATURES`.
+ *
+ * `null` si no hay ningún mes del que partir.
+ */
+export function seguentFull(tabs: string[]): { nom: string; de: string } | null {
+  let darrer: { tab: string; mes: string } | null = null;
+  for (const tab of tabs) {
+    const mes = parseTabMonth(tab);
+    if (mes && (darrer === null || mes > darrer.mes)) darrer = { tab, mes };
+  }
+  if (!darrer) return null;
+
+  const [any, mm] = darrer.mes.split("-").map(Number);
+  const nouAny = mm === 12 ? any + 1 : any;
+  const nouMes = mm === 12 ? 1 : mm + 1;
+
+  /*
+    El nombre, del mismo mes de otro año: el más reciente, con palabra (no
+    "01/2026") y que no sea una copia ("Copia de NOV 26"). Se cambia solo el
+    año, con las mismas cifras que tenía.
+  */
+  let model: { tab: string; mes: string } | null = null;
+  for (const tab of tabs) {
+    const mes = parseTabMonth(tab);
+    if (!mes || Number(mes.slice(5)) !== nouMes) continue;
+    if (!/[a-zà-ü]{3}/i.test(tab) || /c[oò]pia|copy/i.test(tab)) continue;
+    if (model === null || mes > model.mes) model = { tab, mes };
+  }
+  const yy = String(nouAny).slice(2);
+  const nom = model
+    ? model.tab.replace(/\d{4}|\d{2}/, (xifres) => (xifres.length === 4 ? String(nouAny) : yy))
+    : `${ABREVIATURES[nouMes - 1]} ${yy}`;
+
+  // Que el nombre salga del mes que toca, y que no esté ya.
+  const esperat = `${nouAny}-${String(nouMes).padStart(2, "0")}`;
+  if (parseTabMonth(nom) !== esperat || tabs.some((t) => t.trim() === nom.trim())) {
+    return { nom: `${ABREVIATURES[nouMes - 1]} ${yy}`, de: darrer.tab };
+  }
+  return { nom, de: darrer.tab };
+}
+
 /**
  * Qué pestaña hay que crear en el segundo documento para apuntar ahí una
  * comanda del mes de `full` (una pestaña del documento de siempre).

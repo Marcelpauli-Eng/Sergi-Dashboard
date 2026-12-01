@@ -6,9 +6,10 @@
  * columna H de "Clients" en el documento privado (ver lib/clients.ts).
  */
 import "server-only";
-import { env } from "../env";
+import { ErrorAccionable, env } from "../env";
 import { today } from "../dates";
-import { noTabFoundMessage, parseTabMonth, pestanyaACrear, planDelFull } from "../sheet-tab";
+import { noTabFoundMessage, parseTabMonth, esPotCrear, pestanyaACrear, planDelFull, seguentFull } from "../sheet-tab";
+import { filaDeTitols } from "../sheet-rows.ts";
 import { type BossaClient, TAB_CLIENTS, bossesDeClients } from "../clients.ts";
 import { listSheetTabs, llegirCapcalera, oblidarPestanyes, range, sheetsFetch } from "./api";
 
@@ -256,4 +257,120 @@ export async function assegurarPestanya(origen: Origen, full: string): Promise<v
     origen.sheetId,
   );
   console.warn(`Creado el full "${pla.titol}" en "${origen.nom}".`);
+}
+
+/**
+ * Crea en el documento de siempre la pestaña del mes siguiente, desde el
+ * botón del menú de fulls.
+ *
+ * Hasta ahora la creaba la oficina a mano, y cada mes salía distinta: el
+ * DIC 26 llevaba una fila en blanco encima de los títulos y la app dejó de
+ * sincronizar todas las bosses. Aquí se hace siempre igual:
+ *
+ * 1. Se duplica el último mes, justo a su derecha. Se lleva los títulos, el
+ *    formato, los desplegables y la tabla tal cual estaban.
+ * 2. Si los títulos no estaban en la fila 1, se borran las filas de encima.
+ * 3. Se VACÍAN las filas de debajo, no se borran. Una pestaña con una sola
+ *    fila no deja escribir a la oficina, y la tabla de Google Sheets se
+ *    quedaría sin filas. Vaciar solo quita lo escrito: el formato y los
+ *    desplegables se quedan para el mes nuevo.
+ *
+ * `esperat` es el nombre que enseñaba el botón. Si el que toca ya no es ese
+ * —otro móvil lo ha creado mientras tanto— no se crea nada: así un doble
+ * toque no crea dos meses seguidos.
+ *
+ * Qué mes y con qué nombre lo decide `seguentFull`, que no habla con Google.
+ */
+export async function crearSeguentFull(esperat: string): Promise<{ nom: string; de: string }> {
+  const { sheetId } = origenPrincipal();
+  const pla = seguentFull(await listSheetTabs(sheetId, { fresca: true }));
+  if (!pla) {
+    throw new ErrorAccionable("No hi ha cap mes al document del qual copiar els títols.");
+  }
+  if (!esPotCrear(pla.nom, today(env.timezone).slice(0, 7))) {
+    throw new ErrorAccionable(`Encara és d'hora per crear ${pla.nom}: com a molt, el mes que ve.`);
+  }
+  if (pla.nom !== esperat) {
+    throw new ErrorAccionable(
+      `Ara el mes que toca crear és ${pla.nom}, no ${esperat}. Torna a obrir el menú.`,
+    );
+  }
+
+  const props = (await sheetsFetch(
+    "?fields=sheets.properties(sheetId,title,index)",
+    undefined,
+    sheetId,
+  )) as { sheets?: { properties?: { sheetId?: number; title?: string; index?: number } }[] };
+  const font = props.sheets?.find((s) => s.properties?.title === pla.de)?.properties;
+  if (font?.sheetId === undefined) throw new ErrorAccionable(`No trobo el full ${pla.de}.`);
+
+  let nou: number | undefined;
+  try {
+    const resposta = (await sheetsFetch(
+      ":batchUpdate",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          requests: [
+            {
+              duplicateSheet: {
+                sourceSheetId: font.sheetId,
+                insertSheetIndex: (font.index ?? 0) + 1,
+                newSheetName: pla.nom,
+              },
+            },
+          ],
+        }),
+      },
+      sheetId,
+    )) as { replies?: { duplicateSheet?: { properties?: { sheetId?: number } } }[] };
+    nou = resposta.replies?.[0]?.duplicateSheet?.properties?.sheetId;
+  } catch (error) {
+    if (String(error).includes("already exists")) {
+      throw new ErrorAccionable(`Ja hi ha un full ${pla.nom}.`);
+    }
+    throw error;
+  } finally {
+    oblidarPestanyes(sheetId);
+  }
+
+  const capcalera = (await sheetsFetch(
+    `/values/${encodeURIComponent(range("1:10", pla.nom))}`,
+    undefined,
+    sheetId,
+  )) as { values?: unknown[][] };
+  const titols = filaDeTitols(capcalera.values ?? []);
+  if (titols > 0 && nou !== undefined) {
+    await sheetsFetch(
+      ":batchUpdate",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          requests: [
+            {
+              deleteDimension: {
+                range: { sheetId: nou, dimension: "ROWS", startIndex: 0, endIndex: titols },
+              },
+            },
+            {
+              // La cabecera fija arriba, que con las filas borradas ha subido.
+              updateSheetProperties: {
+                properties: { sheetId: nou, gridProperties: { frozenRowCount: 1 } },
+                fields: "gridProperties.frozenRowCount",
+              },
+            },
+          ],
+        }),
+      },
+      sheetId,
+    );
+  }
+
+  await sheetsFetch(
+    `/values/${encodeURIComponent(range("A2:ZZ", pla.nom))}:clear`,
+    { method: "POST", body: "{}" },
+    sheetId,
+  );
+  console.warn(`Creat el full "${pla.nom}" a partir de "${pla.de}".`);
+  return pla;
 }
