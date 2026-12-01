@@ -15,7 +15,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { JWT } from "google-auth-library";
-import { SimuladorSheets } from "./simulador-sheets.mts";
+import { SimuladorSheets, serial, type Taula } from "./simulador-sheets.mts";
 
 // ── Entorno: un documento de la oficina, uno privado y uno de cliente ──────
 const OFICINA = "doc-oficina";
@@ -64,8 +64,37 @@ const fila = (codi: string, client: string, dia = "") => {
   return f;
 };
 
+/** Las columnas, por su título. */
+const COL = (nom: string) => CAP.indexOf(nom);
+/** Lo que tiene el desplegable de Estat en la hoja: lo que se ha visto escrito. */
+const ESTATS = ["Entregat", "En curs"];
+
+/**
+ * La tabla del DIC 26, como sale en la captura: títulos en la fila 2, Data
+ * de tipo fecha ("d/mm/yyyy"), colores propios y filas vacías hasta la 22.
+ * Los tipos de las otras columnas no se ven en la captura: son una suposición.
+ */
+const TAULA_DIC: Taula = {
+  nom: "Taula1",
+  fila: 1,
+  fi: 22,
+  col: 0,
+  columnes: CAP.map((nom) =>
+    nom === "Data" || nom === "Data entrega"
+      ? { tipus: "DATA" as const }
+      : nom === "Estat de l'entrega"
+        ? { tipus: "DESPLEGABLE" as const, opcions: ESTATS }
+        : nom === "Prioritat"
+          ? { tipus: "DESPLEGABLE" as const, opcions: ["Normal", "Urgent"] }
+          : { tipus: "TEXT" as const },
+  ),
+  colors: { capcalera: "#5b5fc7", bandes: ["#ffffff", "#eef0fb"] },
+};
+const MORAT = "#cfe2f3";
+
 function muntar() {
   sim.docs.clear();
+  sim.avisos = [];
   sim.crides = [];
   sim.quota429 = 0;
   sim.fallarSi = null;
@@ -77,6 +106,14 @@ function muntar() {
     // El DIC 26 de verdad: fila 1 en blanco y los títulos en la 2.
     { title: "DIC 26", files: [[], CAP, fila("D1", "MARIA"), fila("D2", "JULIA"), fila("D3", "ALEJANDRO")] },
   ]);
+  // DIC 26 es una tabla, con la fecha como número (la oficina la teclea).
+  sim.posarTaula(OFICINA, "DIC 26", TAULA_DIC);
+  for (const f of sim.valors(OFICINA, "DIC 26").slice(2)) f[COL("Data")] = serial(2026, 11, 25);
+  // NOV 26, una hoja normal: títulos con color y negrita, fechas con formato
+  // de fecha y el desplegable de Estat, en las 30 primeras filas.
+  sim.posarFormat(OFICINA, "NOV 26", [0, 1], [0, CAP.length], { fons: MORAT, negreta: true });
+  for (const c of [COL("Data"), COL("Data entrega")]) sim.posarFormat(OFICINA, "NOV 26", [1, 30], [c, c + 1], { numero: "DATA" });
+  sim.posarDesplegable(OFICINA, "NOV 26", [1, 30], COL("Estat de l'entrega"), ESTATS);
   sim.doc(PRIVAT, [
     {
       title: "Clients",
@@ -101,6 +138,25 @@ async function prova(nom: string, fn: () => Promise<void>) {
     fallades.push(nom);
     console.log(`  ✗ ${nom}\n      ${String(error instanceof Error ? error.message : error).split("\n").join("\n      ")}`);
   }
+}
+/**
+ * Lo que depende de cómo es la hoja de verdad y no se sabe: no cuenta como
+ * fallo, se enseña como pregunta.
+ */
+const preguntes: string[] = [];
+async function pregunta(nom: string, fn: () => Promise<void>) {
+  muntar();
+  try {
+    await fn();
+    console.log(`  ✓ ${nom}`);
+  } catch (error) {
+    preguntes.push(nom);
+    console.log(`  ? ${nom}\n      ${String(error instanceof Error ? error.message : error).split("\n").join("\n      ")}`);
+  }
+}
+/** Que Google no haya marcado nada de lo que ha escrito la app. */
+function senseAvisos() {
+  assert.deepEqual(sim.avisos, [], JSON.stringify(sim.avisos, null, 1));
 }
 async function falla(fn: () => Promise<unknown>, conte: RegExp) {
   await assert.rejects(fn, (e: Error) => {
@@ -388,6 +444,116 @@ await prova("esborrar un mes del mig (OCT 26) no canvia res del botó", async ()
   assert.deepEqual(titols(OFICINA), ["NOV 26", "DIC 26", "GEN 27"]);
 });
 
+// ── Tablas, formato, desplegables y fechas ─────────────────────────────────
+await prova("GEN 27 copiat de la taula de DIC 26: taula a la fila 1, mateixos tipus i colors", async () => {
+  await sheets.crearSeguentFull("GEN 27");
+  const [taula] = sim.taules(OFICINA, "GEN 27");
+  assert.ok(taula, "GEN 27 no té taula");
+  assert.equal(taula.fila, 0, "els títols de la taula, a la fila 1");
+  assert.equal(taula.fi - taula.fila - 1, 20, "les mateixes 20 files de dades, buides");
+  assert.deepEqual(taula.columnes, TAULA_DIC.columnes);
+  assert.deepEqual(taula.colors, TAULA_DIC.colors);
+  assert.notEqual(taula.nom, "Taula1", "dues taules no es poden dir igual");
+  // La de DIC 26, intacta.
+  const [dic] = sim.taules(OFICINA, "DIC 26");
+  assert.deepEqual([dic.fila, dic.fi, dic.nom], [1, 22, "Taula1"]);
+});
+
+await prova("GEN 27 copiat d'un mes sense taula: es queden colors, format de data i desplegable", async () => {
+  sim.esborrarPestanya(OFICINA, "DIC 26");
+  sim.afegirPestanya(OFICINA, "DIC 26", [CAP, fila("D1", "MARIA")]);
+  sim.posarFormat(OFICINA, "DIC 26", [0, 1], [0, CAP.length], { fons: MORAT, negreta: true });
+  sim.posarFormat(OFICINA, "DIC 26", [1, 30], [COL("Data"), COL("Data") + 1], { numero: "DATA" });
+  sim.posarDesplegable(OFICINA, "DIC 26", [1, 30], COL("Estat de l'entrega"), ESTATS);
+  await sheets.crearSeguentFull("GEN 27");
+  assert.deepEqual(sim.format(OFICINA, "GEN 27", 0, 0), { fons: MORAT, negreta: true }, "color dels títols");
+  assert.equal(sim.format(OFICINA, "GEN 27", 1, COL("Data"))?.numero, "DATA", "format de data a la fila buidada");
+  assert.deepEqual(sim.desplegable(OFICINA, "GEN 27", 1, COL("Estat de l'entrega")), ESTATS);
+  assert.equal(sim.valors(OFICINA, "GEN 27")[1].filter((v) => v !== "").length, 0);
+});
+
+await prova("comanda nova a GEN 27: dins la taula, i la data com a data", async () => {
+  await sheets.crearSeguentFull("GEN 27");
+  const abans = sim.taules(OFICINA, "GEN 27")[0].fi;
+  await sheets.crearComanda({ id: "G1", customer: "GENER", address: "C/ Gener 1" }, "GEN 27");
+  const [taula] = sim.taules(OFICINA, "GEN 27");
+  assert.equal(taula.fi, abans + 1, "la taula s'allarga amb la fila nova");
+  assert.equal(typeof sim.valors(OFICINA, "GEN 27")[1][COL("Data")], "number", "la data, guardada com a data");
+  senseAvisos();
+  const [g1] = (await sheets.readSheet("GEN 27")).orders;
+  assert.equal(g1.creationDate, today("Europe/Madrid"));
+});
+
+await prova("marcar entregada a GEN 27: Estat del desplegable i hora llegible", async () => {
+  await sheets.crearSeguentFull("GEN 27");
+  await sheets.crearComanda({ id: "G1", customer: "GENER", address: "C/ Gener 1" }, "GEN 27");
+  const hora = new Date("2026-12-01T09:58:00Z").toISOString();
+  await sheets.writeDeliveries([{ clientId: "x", orderId: "G1", status: "entregado", recordedAt: hora }], "GEN 27");
+  const fila2 = sim.valors(OFICINA, "GEN 27")[1];
+  assert.equal(fila2[COL("Estat de l'entrega")], "Entregat");
+  assert.equal(typeof fila2[COL("Data entrega")], "number", "dia i hora, guardats com a data");
+  senseAvisos();
+  const [g1] = (await sheets.readSheet("GEN 27")).orders;
+  assert.equal(g1.deliveredTime, "10:58");
+});
+
+await pregunta("marcar una incidència: \"Incidència\" és al desplegable d'Estat?", async () => {
+  await sheets.writeDeliveries(
+    [{ clientId: "x", orderId: "D2", status: "incidencia", note: "No hi era", recordedAt: new Date().toISOString() }],
+    "DIC 26",
+  );
+  senseAvisos();
+});
+
+await prova("posar dia a una comanda (calendari): es guarda com a data", async () => {
+  await sheets.writeDeliveries([{ clientId: "x", orderId: "D1", type: "date", date: "2026-12-03", recordedAt: new Date().toISOString() }], "DIC 26");
+  senseAvisos();
+  const d1 = (await sheets.readSheet("DIC 26")).orders.find((o) => o.codi === "D1");
+  assert.equal(d1?.date, "2026-12-03");
+});
+
+await prova("moure de la taula de DIC 26 a la de GEN 27: les dates segueixen sent dates", async () => {
+  await sheets.crearSeguentFull("GEN 27");
+  await sheets.moureComandes(["D1"], "GEN 27", "DIC 26");
+  const fila2 = sim.valors(OFICINA, "GEN 27")[1];
+  assert.equal(fila2[COL("Client")], "MARIA");
+  assert.equal(fila2[COL("Data")], serial(2026, 11, 25), "la mateixa data, no un text");
+  senseAvisos();
+  assert.ok(sim.taules(OFICINA, "GEN 27")[0].fi > 1, "la fila és dins la taula");
+});
+
+await prova("moure d'un mes normal (NOV 26) a la taula de GEN 27", async () => {
+  await sheets.crearSeguentFull("GEN 27");
+  sim.valors(OFICINA, "NOV 26")[1][COL("Data")] = serial(2026, 11, 3);
+  await sheets.moureComandes(["C2"], "GEN 27", "NOV 26");
+  assert.equal(sim.valors(OFICINA, "GEN 27")[1][COL("Data")], serial(2026, 11, 3));
+  senseAvisos();
+});
+
+await prova("canviar el número d'una comanda de la taula: cap avís", async () => {
+  await sheets.actualitzarComanda("D1", { phone: "600 00 00 00" }, "DIC 26", null, "D100");
+  senseAvisos();
+  assert.equal(sim.valors(OFICINA, "DIC 26")[2][COL("Nº Comanda")], "D100");
+});
+
+await prova("25 comandes noves a GEN 27: totes dins la taula", async () => {
+  await sheets.crearSeguentFull("GEN 27");
+  for (let i = 1; i <= 25; i++) {
+    await sheets.crearComanda({ id: `G${i}`, customer: `CLIENT ${i}`, address: "C/ Gener 1" }, "GEN 27");
+  }
+  senseAvisos();
+  const [taula] = sim.taules(OFICINA, "GEN 27");
+  assert.ok(taula.fi >= 26, `la taula acaba a la fila ${taula.fi}`);
+  assert.equal((await sheets.readSheet("GEN 27")).orders.length, 25);
+});
+
+await pregunta("l'oficina omple totes les files buides de la taula i l'app n'afegeix una: queda dins?", async () => {
+  const dic = sim.valors(OFICINA, "DIC 26");
+  for (let f = 5; f < 22; f++) dic[f] = fila(`O${f}`, `OFICINA ${f}`);
+  await sheets.crearComanda({ id: "D99", customer: "APP", address: "C/ App 1" }, "DIC 26");
+  senseAvisos();
+});
+
 // ── Cambiar el número de comanda ───────────────────────────────────────────
 await prova("canviar el número: la fila canvia i l'import va al número nou", async () => {
   await sheets.writeImportes([{ orderId: "D1", price: 42.5, sheetTab: "DIC 26" }]);
@@ -419,6 +585,9 @@ await prova("canviar el número d'una comanda de Bricomuebles: l'id porta la bos
   assert.equal((await sheets.readImportes()).get(despres.orders[0].id), 10);
 });
 
+if (preguntes.length > 0) {
+  console.log(`\n? ${preguntes.length} coses que depenen de com és la fulla de veritat:\n  - ${preguntes.join("\n  - ")}`);
+}
 console.log(
   fallades.length === 0
     ? "✓ scripts/check-fulls.mts — fulls contra el simulador"
