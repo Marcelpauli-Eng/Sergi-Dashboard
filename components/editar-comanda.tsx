@@ -28,6 +28,13 @@ import type { LlocTriat } from "@/lib/llocs";
  */
 
 const CAMPS = [
+  /*
+    El número también se corrige: un dígito mal tecleado al crearla dejaba la
+    comanda con un número que no es el suyo, y hasta ahora solo se arreglaba
+    en la hoja. El servidor dice que no si ya está facturada o tiene varias
+    partes, y se lleva el importe al número nuevo (ver `canviDeCodi`).
+  */
+  { clau: "codi", etiqueta: "Nº Comanda", exemple: "1308008928" },
   { clau: "address", etiqueta: "Adreça", exemple: "Carrer Cabrerés, 2" },
   { clau: "city", etiqueta: "Població", exemple: "08500 Vic" },
   { clau: "customer", etiqueta: "Client", exemple: "RICARD CIRCUNS" },
@@ -62,6 +69,7 @@ export default function EditarComanda({
   const visibles = CAMPS;
 
   const [camps, setCamps] = useState<Record<Clau, string>>({
+    codi: stop.codi,
     address: stop.address,
     city: stop.city ?? "",
     customer: stop.customer,
@@ -147,7 +155,14 @@ export default function EditarComanda({
     setDesant(true);
     setError(null);
     const full = getSelectedTab();
+    const canviaCodi = camps.codi.trim() !== stop.codi;
     try {
+      /*
+        Con el número cambiado, antes se sube lo que esté en cola para esta
+        comanda —un importe tecleado sin cobertura—: si subiera después, iría
+        al número viejo y el importe se quedaría sin comanda.
+      */
+      if (canviaCodi) await syncNow(full ?? undefined).catch(() => {});
       const resposta = await fetch("/api/comandes", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -155,7 +170,11 @@ export default function EditarComanda({
         // se manda, y así no se escribe encima de lo que hay en la hoja.
         body: JSON.stringify({
           id: stop.id,
-          ...Object.fromEntries(visibles.map((c) => [c.clau, camps[c.clau]])),
+          ...Object.fromEntries(
+            visibles.filter((c) => c.clau !== "codi").map((c) => [c.clau, camps[c.clau]]),
+          ),
+          // El número, solo si ha cambiado: cambiarlo mira facturas e importes.
+          ...(canviaCodi ? { codi: camps.codi } : {}),
           ...(lloc && lloc.address === camps.address ? { lloc } : {}),
           ...(full ? { sheetTab: full } : {}),
         }),
@@ -275,6 +294,9 @@ export default function EditarComanda({
               ) : (
                 <input
                   id={`ed-${camp.clau}`}
+                  // Partida en varias filas, el número se cambia en el full:
+                  // aquí solo se cambiaría el de esta y se separaría de las otras.
+                  disabled={camp.clau === "codi" && stop.parts > 1}
                   value={camps[camp.clau]}
                   onChange={(e) =>
                     setCamps((previs) => ({ ...previs, [camp.clau]: e.target.value }))
@@ -282,8 +304,13 @@ export default function EditarComanda({
                   type={"type" in camp ? camp.type : "text"}
                   autoFocus={camp.clau === focus}
                   placeholder={camp.exemple}
-                  className="mt-1.5 w-full rounded-xl bg-muted px-3 py-2.5 text-base outline-none placeholder:text-tertiary-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                  className="mt-1.5 w-full rounded-xl bg-muted px-3 py-2.5 text-base outline-none placeholder:text-tertiary-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60"
                 />
+              )}
+              {camp.clau === "codi" && stop.parts > 1 && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Té {stop.parts} parts: el número es canvia al full, a totes les files.
+                </p>
               )}
             </div>
           ))}

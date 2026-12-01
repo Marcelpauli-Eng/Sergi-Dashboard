@@ -16,7 +16,8 @@ import { capcaleraPerFullBuit } from "../sheet-tab";
 import { idPestanya, listSheetTabs, llegirCapcalera, range, sheetsFetch } from "./api";
 import { type Origen, assegurarPestanya, origenDe, origenPrincipal, origens, resolverPestanya } from "./bosses";
 import { asegurarTab, docFacturas } from "./document-privat";
-import { writeImportes } from "./imports";
+import { readFacturas } from "./factures";
+import { readImportes, writeImportes } from "./imports";
 
 export interface SheetSnapshot {
   /** Todos los pedidos válidos de la hoja. */
@@ -89,6 +90,7 @@ export async function readSheet(
     if (origen.id) {
       order.id = `${origen.id}:${order.id}`;
       order.origen = origen.id;
+      order.bossa = origen.nom;
     }
     // La bossa de un cliente es suya: sus comandas no pueden acabar en la
     // factura de otro. Sin código (un solo cliente) no hay nada que separar.
@@ -621,12 +623,20 @@ export async function actualitzarComanda(
    * punto sea exacto seguro.
    */
   lloc?: LlocGuardat | null,
+  /** El nº de comanda nuevo, si se cambia. Ver `canviDeCodi`. */
+  codi?: string,
 ): Promise<boolean> {
   const snapshot = await readSheet(sheetTab, await origenDe(id));
   const order = snapshot.orders.find((o) => o.id === id);
   if (!order) return false;
 
+  const nouCodi = codi?.trim();
+  const canvi = nouCodi !== undefined && nouCodi !== order.codi
+    ? await canviDeCodi(order, nouCodi, snapshot)
+    : null;
+
   const updates: CellUpdate[] = [];
+  if (canvi) updates.push({ rowNumber: order.rowNumber, column: "id", value: canvi.codi });
   for (const [columna, valor] of Object.entries(dades)) {
     if (valor === undefined) continue;
     updates.push({
@@ -662,8 +672,69 @@ export async function actualitzarComanda(
   const headerMap =
     lloc || canviaAdreca ? await ensureManagedColumns(snapshot) : snapshot.headerMap;
 
+  // El importe, primero copiado al número nuevo y luego quitado del viejo:
+  // si algo falla a medias queda repetido, nunca perdido.
+  if (canvi?.importe !== undefined) {
+    await writeImportes([{ orderId: canvi.id, price: canvi.importe, sheetTab: snapshot.sheetTab }]);
+  }
   await writeCells(updates, headerMap, snapshot);
+  if (canvi?.importe !== undefined) {
+    await writeImportes([{ orderId: order.id, price: null, sheetTab: snapshot.sheetTab }]);
+  }
   return true;
+}
+
+/**
+ * Si se puede cambiar el nº de comanda, y qué arrastra el cambio.
+ *
+ * Antes no se dejaba: el número es la clave del importe (documento privado)
+ * y de la factura, y cambiarlo los dejaba colgando de una comanda que ya no
+ * existía. Se deja cuando no rompe nada, y si no se dice por qué:
+ *
+ * - Ya facturada: la factura apunta a este número y se volvería a poder
+ *   facturar con el nuevo.
+ * - Con varias partes: las otras filas cambiarían de clave ("748#2" pasaría a
+ *   ser "748") y su importe se quedaría en la de antes. Se cambia en el full,
+ *   en todas las filas a la vez.
+ * - El número nuevo ya está en el full: serían dos comandas en una.
+ *
+ * El importe, si tiene, se pasa al número nuevo (lo hace `actualitzarComanda`).
+ */
+async function canviDeCodi(
+  order: Order,
+  codi: string,
+  snapshot: SheetSnapshot,
+): Promise<{ codi: string; id: string; importe?: number }> {
+  if (codi === "") throw new ErrorAccionable("El número de comanda no pot quedar buit.");
+  if (order.parts > 1) {
+    throw new ErrorAccionable(
+      `La comanda ${order.codi} té ${order.parts} parts. Canvia-li el número al full, ` +
+        "a totes les files alhora.",
+    );
+  }
+  if (snapshot.orders.some((o) => o.codi === codi)) {
+    throw new ErrorAccionable(`Ja hi ha una comanda amb el número ${codi} al full ${snapshot.sheetTab}.`);
+  }
+
+  const [facturas, importes] = await Promise.all([readFacturas(), readImportes()]);
+  const factura = facturas.find((f) =>
+    f.lineas.some((l) =>
+      l.id?.trim()
+        ? l.id.trim() === order.id
+        // Las de antes no llevan id, solo la etiqueta: por si acaso, basta
+        // con el número.
+        : l.comanda.trim().split(" ")[0] === order.codi,
+    ),
+  );
+  if (factura) {
+    throw new ErrorAccionable(
+      `La comanda ${order.codi} ja és a la factura ${factura.numero}: el número ja no es pot canviar.`,
+    );
+  }
+
+  const id = order.origen ? `${order.origen}:${codi}` : codi;
+  const importe = importes.get(order.id);
+  return { codi, id, ...(importe !== undefined ? { importe } : {}) };
 }
 
 /**
