@@ -74,7 +74,27 @@ export async function readSheet(
     origen.sheetId,
   )) as { values?: unknown[][] };
 
-  const rows = data.values?.length ? data.values : await estrenarFull(tab, origen);
+  const valors = data.values ?? [];
+  const titols = valors.findIndex((fila) => fila.some((c) => String(c ?? "").trim() !== ""));
+  const rows = titols >= 0 ? valors : await estrenarFull(tab, origen);
+
+  /*
+    Una fila en blanco encima de los títulos —el DIC 26 de la oficina, con la
+    cabecera en la fila 2— daba un "faltan columnas: Nº Comanda, Adreça" que
+    no decía qué hacer, y tumbaba la sincronización de TODAS las bosses: la
+    comanda de Bricomuebles estaba en su hoja y no salía en la app.
+
+    No se lee la cabecera de otra fila: cinco sitios escriben en la hoja
+    dando por hecho que está en la 1, y equivocarse ahí es escribir en la
+    fila de otro. Se dice dónde está y qué tocar, que es borrar una fila.
+  */
+  if (titols > 0) {
+    throw new ErrorAccionable(
+      `Al full "${tab}" de ${origen.nom}, la fila 1 és buida i els títols són a la fila ` +
+        `${titols + 1}. Esborra ${titols === 1 ? "la fila 1" : `les files 1 a ${titols}`} ` +
+        "del full perquè l'app trobi els títols.",
+    );
+  }
 
   const { orders, headerMap, skipped } = construirComandes(rows);
   for (const order of orders) {
