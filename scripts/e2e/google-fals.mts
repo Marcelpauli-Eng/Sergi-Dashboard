@@ -45,6 +45,18 @@ function desar() {
   llegit = fs.statSync(ESTAT!).mtimeMs;
 }
 
+// ── Sitios que conoce el buscador de direcciones falso ─────────────────────
+const LLOCS = [
+  { id: "ChIJ-estatut-52", nom: "Carrer de l'Estatut, 52", carrer: "Carrer de l'Estatut", num: "52", poble: "Piera", cp: "08776", lat: 41.5214, lng: 1.7489 },
+  { id: "ChIJ-major-3", nom: "Carrer Major, 3", carrer: "Carrer Major", num: "3", poble: "Castellbisbal", cp: "08755", lat: 41.4757, lng: 1.9817 },
+  { id: "ChIJ-montserrat-10", nom: "Avinguda de Montserrat, 10", carrer: "Avinguda de Montserrat", num: "10", poble: "Olesa de Montserrat", cp: "08640", lat: 41.545, lng: 1.894 },
+  { id: "ChIJ-bricomart", nom: "Bricomart Sant Boi", carrer: "Carretera de la Santa Creu de Calafell", num: "93", poble: "Sant Boi de Llobregat", cp: "08830", lat: 41.334, lng: 2.041, negoci: true },
+  { id: "ChIJ-nou-terrassa", nom: "Carrer Nou", carrer: "Carrer Nou", num: "", poble: "Terrassa", cp: "08221", lat: 41.5617, lng: 2.0089 },
+];
+const normalitzar = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[,.'’]/g, " ");
+const json = (cos: unknown, status = 200) =>
+  new Response(JSON.stringify(cos), { status, headers: { "Content-Type": "application/json" } });
+
 // ── fetch: Google va al simulador; lo demás, como siempre ─────────────────
 const fetchOriginal = globalThis.fetch;
 globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -67,6 +79,41 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
       }),
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
+  }
+  // Places: el buscador de direcciones. Un catálogo pequeño de sitios de verdad.
+  if (href.startsWith("https://places.googleapis.com/v1/places:autocomplete")) {
+    const { input = "" } = init?.body ? JSON.parse(String(init.body)) : {};
+    const trossos = normalitzar(input).split(/\s+/).filter(Boolean);
+    const trobats = LLOCS.filter((l) => {
+      const text = normalitzar(`${l.nom} ${l.carrer} ${l.num ?? ""} ${l.poble} ${l.cp}`);
+      return trossos.every((t) => text.includes(t));
+    });
+    return json({
+      suggestions: trobats.map((l) => ({
+        placePrediction: {
+          placeId: l.id,
+          text: { text: `${l.nom}, ${l.poble}, Espanya` },
+          structuredFormat: { mainText: { text: l.nom }, secondaryText: { text: `${l.poble}, Espanya` } },
+        },
+      })),
+    });
+  }
+  const detall = href.match(/^https:\/\/places\.googleapis\.com\/v1\/places\/([^?]+)/);
+  if (detall) {
+    const l = LLOCS.find((x) => x.id === decodeURIComponent(detall[1]));
+    if (!l) return json({ error: { code: 404, message: "Not found" } }, 404);
+    return json({
+      id: l.id,
+      formattedAddress: `${l.carrer}${l.num ? `, ${l.num}` : ""}, ${l.cp} ${l.poble}, Espanya`,
+      location: { latitude: l.lat, longitude: l.lng },
+      displayName: { text: l.negoci ? l.nom : `${l.carrer}${l.num ? `, ${l.num}` : ""}` },
+      addressComponents: [
+        { longText: l.carrer, types: ["route"] },
+        ...(l.num ? [{ longText: l.num, types: ["street_number"] }] : []),
+        { longText: l.poble, types: ["locality"] },
+        { longText: l.cp, types: ["postal_code"] },
+      ],
+    });
   }
   if (/^https:\/\/maps\.googleapis\.com\/maps\/api\/geocode\//.test(href)) {
     // Cualquier dirección con algo escrito se encuentra, en un punto fijo.

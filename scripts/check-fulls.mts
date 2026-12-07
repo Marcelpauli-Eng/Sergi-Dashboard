@@ -602,6 +602,31 @@ await prova("dos imports de la mateixa comanda nova alhora: una sola fila", asyn
   assert.equal(sim.valors(PRIVAT, "Imports").filter((f) => f[0] === "D2").length, 1);
 });
 
+await prova("triar una adreça del cercador en una comanda que ja tenia punt: es queda el nou", async () => {
+  // D1 té l'adreça vella geocodificada (amb _geo), com les de la fulla de veritat.
+  const f = sim.valors(OFICINA, "DIC 26")[2];
+  f[COL("_lat")] = 41.1; f[COL("_lng")] = 1.1; f[COL("_geo")] = "Carrer MARIA, 1, 08001 Barcelona"; f[COL("_precisio")] = "carrer";
+  const lloc = { placeId: "ChIJ-estatut-52", address: "Carrer de l'Estatut, 52", city: "08776 Piera", lat: 41.5214, lng: 1.7489 };
+  await sheets.actualitzarComanda("D1", { address: lloc.address, city: lloc.city }, "DIC 26", lloc);
+  const d1 = (await sheets.readSheet("DIC 26")).orders.find((o) => o.codi === "D1");
+  assert.equal(d1?.lat, 41.5214, `el punt triat s'ha perdut en llegir: lat=${d1?.lat}`);
+  assert.equal(d1?.lng, 1.7489);
+  assert.equal(d1?.geoLevel, "portal");
+});
+
+await prova("comanda nova amb adreça del cercador: es llegeix amb el punt exacte", async () => {
+  const lloc = { placeId: "ChIJ-major-3", address: "Carrer Major, 3", city: "08755 Castellbisbal", lat: 41.4757, lng: 1.9817 };
+  await sheets.crearComanda({ id: "NOU1", customer: "NOU", address: lloc.address, city: lloc.city }, "DIC 26", lloc);
+  const o = (await sheets.readSheet("DIC 26")).orders.find((x) => x.codi === "NOU1");
+  assert.equal(o?.lat, 41.4757, `lat=${o?.lat}`);
+  assert.equal(o?.geoLevel, "portal");
+  // I si després l'oficina hi canvia l'adreça a mà, el punt vell ja no val.
+  const fila = sim.valors(OFICINA, "DIC 26").find((r) => r[COL("Nº Comanda")] === "NOU1")!;
+  fila[COL("Adreça")] = "Carrer Diferent, 99";
+  const o2 = (await sheets.readSheet("DIC 26")).orders.find((x) => x.codi === "NOU1");
+  assert.equal(o2?.lat, null, "l'oficina ha canviat l'adreça i es seguiria navegant al punt vell");
+});
+
 // ── Cambiar el número de comanda ───────────────────────────────────────────
 await prova("canviar el número: la fila canvia i l'import va al número nou", async () => {
   await sheets.writeImportes([{ orderId: "D1", price: 42.5, sheetTab: "DIC 26" }]);

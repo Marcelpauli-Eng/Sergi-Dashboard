@@ -13,6 +13,7 @@ scripts/e2e/arrencar.sh && node scripts/e2e/t2-fitxa-fulls-calendari.mjs
 scripts/e2e/arrencar.sh && node scripts/e2e/t3-resta.mjs
 scripts/e2e/arrencar.sh && node scripts/e2e/t4-factures-duplicat-escriptori.mjs
 scripts/e2e/arrencar.sh && node scripts/e2e/t5-cobraments.mjs   # emetre, enviada, cobrada, data, esborrar
+scripts/e2e/arrencar.sh && node scripts/e2e/t6-adreces.mjs      # cercador d'adreces (Places)
 E2E_VOLUM=1 scripts/e2e/arrencar.sh && node scripts/e2e/t7-volum.mjs          # 120 pestanyes, 500 comandes més
 E2E_LENT="NOV 26" scripts/e2e/arrencar.sh && node scripts/e2e/t8-canvis-de-mes.mjs   # canviar de mes, i app ↔ fulla
 ```

@@ -11,6 +11,7 @@ import { type AvisEntrada, CABECERA_AVISOS, TAB_AVISOS, filesAvisos } from "../a
 import { columnLetter, filaNovaComanda, text } from "../sheet-cells.ts";
 import { type ColumnKey, MANAGED_COLUMNS, canonicalHeader, normalizeHeader } from "../sheet-schema";
 import { construirComandes, filaDeTitols } from "../sheet-rows.ts";
+import { adrecaCompleta } from "../maps";
 import { type DeliveryRecord, type Order } from "../types";
 import { capcaleraPerFullBuit } from "../sheet-tab";
 import { idPestanya, listSheetTabs, llegirCapcalera, oblidarPestanyes, range, sheetsFetch } from "./api";
@@ -587,7 +588,23 @@ export async function crearComanda(
             lat: String(lloc.lat),
             lng: String(lloc.lng),
             placeId: lloc.placeId,
-            geoLevel: "portal",
+            /*
+              "precisio", que es la columna: antes ponía `geoLevel`, que no
+              es ninguna, y dentro de este `...` TypeScript no lo veía. La
+              comanda nacía con el punto pero sin decir que era el portal.
+            */
+            precisio: "portal",
+            /*
+              Y a qué dirección corresponde el punto. Sin esto, si la
+              oficina corregía luego la dirección a mano, se seguía
+              navegando al punto viejo: no había con qué compararla.
+            */
+            geoAddress: adrecaCompleta({
+              address: hereda(dades.address, primera?.address),
+              city: hereda(dades.city, primera?.city) || null,
+              lat: null,
+              lng: null,
+            }),
           }
         : {}),
     },
@@ -692,6 +709,24 @@ export async function actualitzarComanda(
     updates.push({ rowNumber: order.rowNumber, column: "lng", value: lloc.lng });
     updates.push({ rowNumber: order.rowNumber, column: "placeId", value: lloc.placeId });
     updates.push({ rowNumber: order.rowNumber, column: "precisio", value: "portal" });
+    /*
+      La dirección a la que corresponde el punto elegido.
+
+      Sin esto se quedaba la `_geo` de antes: al leer, no cuadraba con la
+      dirección nueva y el punto exacto que se acababa de elegir se tiraba
+      (ver `construirComandes`). Se navegaba por texto, o al punto que
+      volviera a adivinar el geocodificador.
+    */
+    updates.push({
+      rowNumber: order.rowNumber,
+      column: "geoAddress",
+      value: adrecaCompleta({
+        address: dades.address?.trim() ?? order.address,
+        city: dades.city !== undefined ? dades.city.trim() || null : order.city,
+        lat: null,
+        lng: null,
+      }),
+    });
   } else if (canviaAdreca) {
     for (const columna of ["lat", "lng", "placeId", "precisio", "geoAddress"] as const) {
       updates.push({ rowNumber: order.rowNumber, column: columna, value: "" });
