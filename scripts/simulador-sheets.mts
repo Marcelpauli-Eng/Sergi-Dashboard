@@ -171,6 +171,15 @@ export class SimuladorSheets {
     };
   }
 
+  /** Para guardar el estado en disco y seguir donde se dejó. */
+  idActual(): number {
+    return this.seguentId;
+  }
+
+  restaurarId(id: number): void {
+    this.seguentId = Math.max(this.seguentId, id);
+  }
+
   doc(id: string, pestanyes: { title: string; files?: unknown[][] }[]): void {
     this.docs.set(id, pestanyes.map((p, index) => this.nova(p.title, index, p.files)));
   }

@@ -434,7 +434,42 @@ export interface ResultadoEnvio {
   perdidas: string[];
 }
 
-export async function flushOutbox(): Promise<ResultadoEnvio> {
+/**
+ * La subida que está en marcha, si hay una, y si hay que repetirla al acabar.
+ *
+ * `flushOutbox` se llama desde muchos sitios: al marcar una entrega, cada
+ * sincronización, al volver la cobertura, al pulsar Actualizar. Sin esto dos
+ * a la vez mandaban los mismos registros dos veces; el estado da igual
+ * (se escribe lo mismo), pero los importes se añadían dos veces a la hoja
+ * privada. En la de verdad había 11 comandas así, todas con la misma hora.
+ */
+let pujantCua: Promise<ResultadoEnvio> | null = null;
+let tornarAPujar = false;
+
+/**
+ * Sube la cola. Si ya se está subiendo, no manda nada otra vez: espera a esa
+ * subida y, como pueden haber llegado registros nuevos mientras, vuelve a
+ * mirar la cola en cuanto acaba.
+ */
+export function flushOutbox(): Promise<ResultadoEnvio> {
+  if (pujantCua) {
+    tornarAPujar = true;
+    return pujantCua;
+  }
+  pujantCua = (async () => {
+    let resultat: ResultadoEnvio;
+    do {
+      tornarAPujar = false;
+      resultat = await pujarTanda();
+    } while (tornarAPujar);
+    return resultat;
+  })().finally(() => {
+    pujantCua = null;
+  });
+  return pujantCua;
+}
+
+async function pujarTanda(): Promise<ResultadoEnvio> {
   const todos = await pendingOutbox();
   if (todos.length === 0) return { subidas: 0, perdidas: [] };
   if (typeof navigator !== "undefined" && !navigator.onLine) {

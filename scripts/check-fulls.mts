@@ -575,6 +575,33 @@ await pregunta("l'oficina omple TOTES les files buides de la taula i l'app n'afe
   senseAvisos();
 });
 
+// ── Lo que ha salido recorriendo la app entera (scripts/e2e) ───────────────
+await prova("desfer una entrega no li treu el dia (torna a Avui, no a la bossa)", async () => {
+  const hora = new Date().toISOString();
+  await sheets.writeDeliveries([{ clientId: "a", orderId: "D1", status: "entregado", recordedAt: hora }], "DIC 26");
+  await sheets.writeDeliveries([{ clientId: "b", orderId: "D1", status: "pendiente", recordedAt: hora, price: null }], "DIC 26");
+  const d1 = (await sheets.readSheet("DIC 26")).orders.find((o) => o.codi === "D1");
+  assert.equal(d1?.status, "pendiente");
+  assert.equal(d1?.date, today("Europe/Madrid"), "el dia s'ha perdut: tornaria a la bossa");
+  assert.equal(d1?.deliveredTime, null, "sense hora: ja no està entregada");
+  senseAvisos();
+});
+
+await prova("import d'una comanda repetida a Imports: la correcció es veu", async () => {
+  // Com a la fulla de veritat: la mateixa comanda dues vegades.
+  sim.valors(PRIVAT, "Imports").push(["D1", 130, "DIC 26", "21/09/2026 09:26"], ["D1", 130, "DIC 26", "21/09/2026 09:26"]);
+  await sheets.writeImportes([{ orderId: "D1", price: 150, sheetTab: "DIC 26" }]);
+  assert.equal((await sheets.readImportes()).get("D1"), 150);
+});
+
+await prova("dos imports de la mateixa comanda nova alhora: una sola fila", async () => {
+  await Promise.all([
+    sheets.writeImportes([{ orderId: "D2", price: 40, sheetTab: "DIC 26" }]),
+    sheets.writeImportes([{ orderId: "D2", price: 40, sheetTab: "DIC 26" }]),
+  ]);
+  assert.equal(sim.valors(PRIVAT, "Imports").filter((f) => f[0] === "D2").length, 1);
+});
+
 // ── Cambiar el número de comanda ───────────────────────────────────────────
 await prova("canviar el número: la fila canvia i l'import va al número nou", async () => {
   await sheets.writeImportes([{ orderId: "D1", price: 42.5, sheetTab: "DIC 26" }]);

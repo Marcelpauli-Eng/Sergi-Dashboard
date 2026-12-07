@@ -71,7 +71,28 @@ export async function readImportes(): Promise<Map<string, number>> {
  * Se relee la columna de comandas justo antes de escribir por lo mismo que
  * en la hoja de repartos: puede haber crecido desde la última vez.
  */
-export async function writeImportes(entradas: ImporteEntrada[]): Promise<void> {
+/**
+ * Las escrituras de importes, en fila: una detrás de otra.
+ *
+ * Cada una lee la columna de comandas y luego decide si actualiza o añade.
+ * Dos a la vez leían la misma columna, ninguna veía la fila que iba a
+ * añadir la otra, y la comanda quedaba dos veces (11 así en la hoja de
+ * verdad, todas con la misma hora). En fila, la segunda ya ve la de la
+ * primera.
+ *
+ * ponytail: solo dentro de una instancia del servidor; dos instancias a la
+ * vez aún podrían repetir. Por eso `planImportes` escribe en todas las filas
+ * repetidas, y así una de más no hace daño.
+ */
+let cuaImportes: Promise<unknown> = Promise.resolve();
+
+export function writeImportes(entradas: ImporteEntrada[]): Promise<void> {
+  const torn = cuaImportes.then(() => escriureImportes(entradas));
+  cuaImportes = torn.catch(() => {});
+  return torn;
+}
+
+async function escriureImportes(entradas: ImporteEntrada[]): Promise<void> {
   if (entradas.length === 0) return;
   await asegurarTab(TAB_IMPORTS, CABECERA_IMPORTS);
 

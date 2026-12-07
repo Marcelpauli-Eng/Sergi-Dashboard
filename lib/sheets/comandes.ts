@@ -344,7 +344,15 @@ async function escriureEntregues(
         momento. El valor anterior, si lo había, viaja en `record.price`.
       */
       enTodasLasFilas("status", "");
-      enTodasLasFilas("deliveredAt", "");
+      /*
+        En la hoja de la oficina el día de reparto y la hora de entrega son
+        la MISMA columna ("Data entrega"). Vaciarla entera borraba también el
+        día: una entrega marcada por error y deshecha desaparecía de Avui y
+        volvía a la bossa, y "Treure com entregada" en l'Historial igual. Se
+        deja el día, sin la hora, que es como estaba antes de marcarla.
+      */
+      const mateixaColumna = headerMap.date !== undefined && headerMap.date === headerMap.deliveredAt;
+      enTodasLasFilas("deliveredAt", mateixaColumna ? (order.date ?? "") : "");
       enTodasLasFilas("incidentNote", "");
       importes.push({
         orderId: record.orderId,
