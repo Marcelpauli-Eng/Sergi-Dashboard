@@ -434,7 +434,42 @@ export interface ResultadoEnvio {
   perdidas: string[];
 }
 
-export async function flushOutbox(): Promise<ResultadoEnvio> {
+/**
+ * La subida que está en marcha, si hay una, y si hay que repetirla al acabar.
+ *
+ * `flushOutbox` se llama desde muchos sitios: al marcar una entrega, cada
+ * sincronización, al volver la cobertura, al pulsar Actualizar. Sin esto dos
+ * a la vez mandaban los mismos registros dos veces; el estado da igual
+ * (se escribe lo mismo), pero los importes se añadían dos veces a la hoja
+ * privada. En la de verdad había 11 comandas así, todas con la misma hora.
+ */
+let pujantCua: Promise<ResultadoEnvio> | null = null;
+let tornarAPujar = false;
+
+/**
+ * Sube la cola. Si ya se está subiendo, no manda nada otra vez: espera a esa
+ * subida y, como pueden haber llegado registros nuevos mientras, vuelve a
+ * mirar la cola en cuanto acaba.
+ */
+export function flushOutbox(): Promise<ResultadoEnvio> {
+  if (pujantCua) {
+    tornarAPujar = true;
+    return pujantCua;
+  }
+  pujantCua = (async () => {
+    let resultat: ResultadoEnvio;
+    do {
+      tornarAPujar = false;
+      resultat = await pujarTanda();
+    } while (tornarAPujar);
+    return resultat;
+  })().finally(() => {
+    pujantCua = null;
+  });
+  return pujantCua;
+}
+
+async function pujarTanda(): Promise<ResultadoEnvio> {
   const todos = await pendingOutbox();
   if (todos.length === 0) return { subidas: 0, perdidas: [] };
   if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -583,8 +618,18 @@ export async function flushOutbox(): Promise<ResultadoEnvio> {
  * @param sheetTab - Pestaña del Sheet a leer. Si se pasa, se añade como
  *   parámetro al endpoint. Si no, el servidor usa la de env.
  */
+/**
+ * Para que una respuesta vieja no pise a una nueva.
+ *
+ * Cada vez que se pide el manifiesto se numera la petición; solo se guarda
+ * si nadie ha guardado ya una más nueva. Ver `refreshManifest`.
+ */
+let ultimaPeticio = 0;
+let ultimaDesada = 0;
+
 export async function refreshManifest(sheetTab?: string): Promise<void> {
   const tab = sheetTab ?? getSelectedTab();
+  const meva = ++ultimaPeticio;
   const url = tab
     ? `/api/manifest?tab=${encodeURIComponent(tab)}`
     : "/api/manifest";
@@ -602,6 +647,19 @@ export async function refreshManifest(sheetTab?: string): Promise<void> {
   }
 
   const manifest = (await response.json()) as Manifest;
+  /*
+    Cambiar de mes a medio camino.
+
+    Pulsando NOV 26 y enseguida DIC 26, si Google tardaba más con noviembre,
+    su respuesta llegaba la última y se guardaba encima: la pantalla decía
+    "DIC 26" y enseñaba las comandas de noviembre. Lo mismo con el refresco
+    de cada 20 segundos si se cambiaba de mes justo entonces. Ahora una
+    respuesta solo se guarda si es del mes que está elegido AHORA y si no se
+    ha guardado ya otra pedida después.
+  */
+  if ((getSelectedTab() ?? null) !== (tab ?? null)) return;
+  if (meva < ultimaDesada) return;
+  ultimaDesada = meva;
   await saveManifest(applyOutbox(manifest, await locallyAuthoritative()));
   await pruneOutbox();
 }

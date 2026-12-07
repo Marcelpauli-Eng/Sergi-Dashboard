@@ -21,7 +21,7 @@ import {
   Plus,
   TriangleAlert,
 } from "lucide-react";
-import { addDays, formatLongDate, getMonthGrid, getWeekGrid, getYearMonth } from "@/lib/dates";
+import { addDays, avuiLocal, formatLongDate, getMonthGrid, getWeekGrid, getYearMonth } from "@/lib/dates";
 import { euros } from "@/lib/factura";
 import { telHref } from "@/lib/format";
 import { getSelectedTab, syncNow } from "@/lib/sync";
@@ -89,7 +89,7 @@ export default function TabCalendari({
   onIncident: (orderId: string, note: string) => void;
   onDesfer: (etiqueta: string, fer: () => void) => void;
 }) {
-  const avui = todayDate || new Date().toISOString().slice(0, 10);
+  const avui = todayDate || avuiLocal();
   const [currentMonth, setCurrentMonth] = useState(() => getYearMonth(avui));
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   /** Día sobre el que se está soltando una comanda. Solo para pintarlo. */

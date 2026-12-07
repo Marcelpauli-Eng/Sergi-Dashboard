@@ -11,9 +11,10 @@ import { type AvisEntrada, CABECERA_AVISOS, TAB_AVISOS, filesAvisos } from "../a
 import { columnLetter, filaNovaComanda, text } from "../sheet-cells.ts";
 import { type ColumnKey, MANAGED_COLUMNS, canonicalHeader, normalizeHeader } from "../sheet-schema";
 import { construirComandes, filaDeTitols } from "../sheet-rows.ts";
+import { adrecaCompleta } from "../maps";
 import { type DeliveryRecord, type Order } from "../types";
 import { capcaleraPerFullBuit } from "../sheet-tab";
-import { idPestanya, listSheetTabs, llegirCapcalera, range, sheetsFetch } from "./api";
+import { idPestanya, listSheetTabs, llegirCapcalera, oblidarPestanyes, range, sheetsFetch } from "./api";
 import { type Origen, assegurarPestanya, origenDe, origenPrincipal, origens, resolverPestanya } from "./bosses";
 import { asegurarTab, docFacturas } from "./document-privat";
 import { readFacturas } from "./factures";
@@ -79,7 +80,22 @@ export async function readSheet(
       `?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`,
     undefined,
     origen.sheetId,
-  )) as { values?: unknown[][] };
+  ).catch((error: unknown) => {
+    /*
+      La pestaña ya no está: la oficina la ha borrado o le ha cambiado el
+      nombre, y el móvil la sigue teniendo elegida. Google contesta un 400
+      "Unable to parse range" que en la pantalla no se entendía; se dice qué
+      ha pasado y qué hacer.
+    */
+    if (String(error).includes("Unable to parse range")) {
+      oblidarPestanyes(origen.sheetId);
+      throw new ErrorAccionable(
+        `El full "${tab}"${origen.id ? ` de ${origen.nom}` : ""} ja no existeix: ` +
+          "l'han esborrat o li han canviat el nom. Tria'n un altre al menú ☰.",
+      );
+    }
+    throw error;
+  })) as { values?: unknown[][] };
 
   const valors = data.values ?? [];
   // Los títulos no tienen por qué estar en la fila 1 (ver `filaDeTitols`).
@@ -329,7 +345,15 @@ async function escriureEntregues(
         momento. El valor anterior, si lo había, viaja en `record.price`.
       */
       enTodasLasFilas("status", "");
-      enTodasLasFilas("deliveredAt", "");
+      /*
+        En la hoja de la oficina el día de reparto y la hora de entrega son
+        la MISMA columna ("Data entrega"). Vaciarla entera borraba también el
+        día: una entrega marcada por error y deshecha desaparecía de Avui y
+        volvía a la bossa, y "Treure com entregada" en l'Historial igual. Se
+        deja el día, sin la hora, que es como estaba antes de marcarla.
+      */
+      const mateixaColumna = headerMap.date !== undefined && headerMap.date === headerMap.deliveredAt;
+      enTodasLasFilas("deliveredAt", mateixaColumna ? (order.date ?? "") : "");
       enTodasLasFilas("incidentNote", "");
       importes.push({
         orderId: record.orderId,
@@ -337,7 +361,13 @@ async function escriureEntregues(
         sheetTab: snapshot.sheetTab,
       });
     } else if (type === "status") {
-      enTodasLasFilas("status", record.status === "entregado" ? "Entregat" : "Incidència");
+      /*
+        "Incidencia" sin acento: es lo que tiene el desplegable de Estat en las
+        tablas de la oficina (Pendent, Incidencia, Entregat, En curs). Con el
+        acento no era ninguna de las opciones y Google marcaba la celda como
+        errónea. Al leer da igual: `parseStatus` no mira los acentos.
+      */
+      enTodasLasFilas("status", record.status === "entregado" ? "Entregat" : "Incidencia");
       enTodasLasFilas(
         "deliveredAt",
         formatSheetTimestamp(record.recordedAt, env.timezone),
@@ -558,7 +588,23 @@ export async function crearComanda(
             lat: String(lloc.lat),
             lng: String(lloc.lng),
             placeId: lloc.placeId,
-            geoLevel: "portal",
+            /*
+              "precisio", que es la columna: antes ponía `geoLevel`, que no
+              es ninguna, y dentro de este `...` TypeScript no lo veía. La
+              comanda nacía con el punto pero sin decir que era el portal.
+            */
+            precisio: "portal",
+            /*
+              Y a qué dirección corresponde el punto. Sin esto, si la
+              oficina corregía luego la dirección a mano, se seguía
+              navegando al punto viejo: no había con qué compararla.
+            */
+            geoAddress: adrecaCompleta({
+              address: hereda(dades.address, primera?.address),
+              city: hereda(dades.city, primera?.city) || null,
+              lat: null,
+              lng: null,
+            }),
           }
         : {}),
     },
@@ -663,6 +709,24 @@ export async function actualitzarComanda(
     updates.push({ rowNumber: order.rowNumber, column: "lng", value: lloc.lng });
     updates.push({ rowNumber: order.rowNumber, column: "placeId", value: lloc.placeId });
     updates.push({ rowNumber: order.rowNumber, column: "precisio", value: "portal" });
+    /*
+      La dirección a la que corresponde el punto elegido.
+
+      Sin esto se quedaba la `_geo` de antes: al leer, no cuadraba con la
+      dirección nueva y el punto exacto que se acababa de elegir se tiraba
+      (ver `construirComandes`). Se navegaba por texto, o al punto que
+      volviera a adivinar el geocodificador.
+    */
+    updates.push({
+      rowNumber: order.rowNumber,
+      column: "geoAddress",
+      value: adrecaCompleta({
+        address: dades.address?.trim() ?? order.address,
+        city: dades.city !== undefined ? dades.city.trim() || null : order.city,
+        lat: null,
+        lng: null,
+      }),
+    });
   } else if (canviaAdreca) {
     for (const columna of ["lat", "lng", "placeId", "precisio", "geoAddress"] as const) {
       updates.push({ rowNumber: order.rowNumber, column: columna, value: "" });

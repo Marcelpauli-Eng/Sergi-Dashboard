@@ -19,7 +19,7 @@
     "check:schema": "node --no-warnings scripts/check-schema.mts",
     "check:format": "node --no-warnings scripts/check-format.mts",
     "check:ajustes": "node --no-warnings scripts/check-ajustes.mts",
-    "test": "npm run check:dates --silent && npm run check:tema --silent && npm run check:prova --silent && npm run check:format --silent && npm run check:cells --silent && npm run check:schema --silent && npm run check:factura --silent && npm run check:ajustes --silent && npm run check:outbox --silent && npm run check:importes --silent && npm run check:facturacio --silent && npm run check:informes --silent && npm run check:maps --silent && npm run check:rows --silent && npm run check:llocs --silent && npm run check:coordenades --silent && npm run check:apps-script --silent && npm run check:apps-script-full --silent && npm run check:pdf --silent",
+    "test": "npm run check:dates --silent && npm run check:tema --silent && npm run check:prova --silent && npm run check:format --silent && npm run check:cells --silent && npm run check:schema --silent && npm run check:factura --silent && npm run check:ajustes --silent && npm run check:outbox --silent && npm run check:importes --silent && npm run check:facturacio --silent && npm run check:informes --silent && npm run check:maps --silent && npm run check:rows --silent && npm run check:llocs --silent && npm run check:coordenades --silent && npm run check:apps-script --silent && npm run check:apps-script-full --silent && npm run check:pdf --silent && npm run check:fulls --silent && npm run check:volum --silent",
     "migrar:imports": "node --no-warnings --env-file=.env.local scripts/migrar-imports.mts",
     "check:importes": "node --no-warnings scripts/check-importes.mts",
     "check:facturacio": "node --no-warnings scripts/check-facturacio.mts",
@@ -29,7 +29,9 @@
     "check:llocs": "node --no-warnings scripts/check-llocs.mts",
     "check:coordenades": "node --no-warnings scripts/check-coordenades.mts",
     "check:apps-script": "node --no-warnings scripts/check-apps-script.mts",
-    "check:apps-script-full": "node --no-warnings scripts/check-apps-script-full.mts"
+    "check:apps-script-full": "node --no-warnings scripts/check-apps-script-full.mts",
+    "check:fulls": "tsx --conditions=react-server scripts/check-fulls.mts",
+    "check:volum": "tsx --conditions=react-server scripts/check-volum.mts"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.3.3",
@@ -57,6 +59,7 @@
     "eslint-config-next": "16.3.0",
     "serwist": "^9.5.12",
     "tailwindcss": "^4",
+    "tsx": "4.23.15",
     "typescript": "^5"
   }
 }

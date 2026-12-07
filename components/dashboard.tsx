@@ -17,6 +17,7 @@ import {
   Settings,
   X,
   Pencil,
+  Plus,
   TriangleAlert,
 } from "lucide-react";
 import { db } from "@/lib/db";
@@ -193,6 +194,16 @@ export default function Dashboard({
     () => null,
   );
   const [loadingTabs, setLoadingTabs] = useState(false);
+  /**
+   * El mes que crearía el botón "+" del menú, y de cuál lo copiaría. Lo dice
+   * el servidor con la lista (ver `seguentFull`). Antes cada mes lo creaba la
+   * oficina a mano, y cada vez salía un poco distinto.
+   */
+  const [nouFull, setNouFull] = useState<{ nom: string; de: string } | null>(null);
+  /** Pidiendo confirmación, creándolo, y lo que ha pasado. */
+  const [confirmantFull, setConfirmantFull] = useState(false);
+  const [creantFull, setCreantFull] = useState(false);
+  const [avisFull, setAvisFull] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Inicialización perezosa: en el servidor `leerDatosFacturacion` devuelve
@@ -269,8 +280,12 @@ export default function Dashboard({
     try {
       const res = await fetch("/api/sheets/tabs");
       if (res.ok) {
-        const data = (await res.json()) as { tabs: string[] };
+        const data = (await res.json()) as {
+          tabs: string[];
+          nou?: { nom: string; de: string } | null;
+        };
         setTabs(data.tabs);
+        setNouFull(data.nou ?? null);
       }
     } catch {
       // Silenciar si no hay red
@@ -278,6 +293,47 @@ export default function Dashboard({
       if (!silenciosa) setLoadingTabs(false);
     }
   }, []);
+
+  /** Crea el mes siguiente copiando el último. Ver `crearSeguentFull`. */
+  const crearFull = useCallback(async () => {
+    if (!nouFull) return;
+    setCreantFull(true);
+    setAvisFull(null);
+    try {
+      const res = await fetch("/api/sheets/tabs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nom: nouFull.nom }),
+      });
+      const cos = (await res.json().catch(() => null)) as {
+        error?: string;
+        nom?: string;
+        de?: string;
+        tabs?: string[];
+        nou?: { nom: string; de: string } | null;
+      } | null;
+      if (!res.ok || !cos?.tabs) throw new Error(cos?.error ?? "No s'ha pogut crear el full");
+      setTabs(cos.tabs);
+      setNouFull(cos.nou ?? null);
+      setAvisFull({ ok: true, text: `Creat ${cos.nom}, amb els títols de ${cos.de} i sense comandes.` });
+    } catch (e) {
+      setAvisFull({
+        ok: false,
+        text:
+          e instanceof TypeError
+            ? "Sense cobertura no es pot crear el full."
+            : e instanceof Error
+              ? e.message
+              : "Error desconegut",
+      });
+      // La lista puede haber cambiado (otro móvil lo ha creado): se vuelve a
+      // pedir para que el botón diga lo que toca ahora.
+      void fetchTabs(true);
+    } finally {
+      setCreantFull(false);
+      setConfirmantFull(false);
+    }
+  }, [nouFull, fetchTabs]);
 
   // En pantalla grande el selector de fulls vive en la barra lateral, así
   // que la lista hace falta desde el primer pintado y no solo al abrir el
@@ -901,7 +957,26 @@ export default function Dashboard({
                dedo, y el más reciente —el que casi siempre se busca— arriba.
                Antes era una lista larga del más viejo al más nuevo, y el mes
                en curso quedaba escondido al final. */
+            <>
             <ul className="grid grid-cols-3 gap-1.5">
+              {/* El mes siguiente, delante del último: es donde va a salir. */}
+              {nouFull && online && (
+                <li>
+                  <button
+                    type="button"
+                    disabled={creantFull}
+                    onClick={() => {
+                      setAvisFull(null);
+                      setConfirmantFull(true);
+                    }}
+                    aria-label={`Crear el full ${nouFull.nom}`}
+                    className="pressable flex w-full items-center justify-center gap-1 truncate rounded-xl border border-dashed border-primary/60 px-2 py-2.5 text-center text-[15px] font-medium text-primary disabled:opacity-50"
+                  >
+                    <Plus className="size-4 shrink-0" aria-hidden />
+                    {nouFull.nom}
+                  </button>
+                </li>
+              )}
               {[...tabs].reverse().map((tab) => {
                 const isActive =
                   tab === selectedSheetTab ||
@@ -925,6 +1000,40 @@ export default function Dashboard({
                 );
               })}
             </ul>
+            {confirmantFull && nouFull && (
+              <div className="soft-card mt-2 px-3.5 py-3">
+                <p className="text-sm">
+                  Es crearà <span className="font-semibold">{nouFull.nom}</span> copiant{" "}
+                  <span className="font-semibold">{nouFull.de}</span>: els mateixos títols a la
+                  fila 1, i les files de sota buides.
+                </p>
+                <div className="mt-2.5 flex gap-2">
+                  <Button
+                    variant="secondary"
+                    className="flex-1"
+                    disabled={creantFull}
+                    onClick={() => setConfirmantFull(false)}
+                  >
+                    Cancel·lar
+                  </Button>
+                  <Button className="flex-1" disabled={creantFull} onClick={() => void crearFull()}>
+                    {creantFull ? "Creant…" : `Crear ${nouFull.nom}`}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {avisFull && (
+              <p
+                role="status"
+                className={cn(
+                  "mt-2 px-1 text-sm",
+                  avisFull.ok ? "text-success" : "text-destructive",
+                )}
+              >
+                {avisFull.text}
+              </p>
+            )}
+            </>
           )}
         </div>
       )}
@@ -953,6 +1062,23 @@ export default function Dashboard({
           <p className="py-16 text-center text-base text-muted-foreground">Cargando…</p>
         ) : !manifest ? (
           <EmptyState online={online} syncing={syncing} />
+        ) : selectedSheetTab && manifest.sheetTab && manifest.sheetTab !== selectedSheetTab ? (
+          /*
+            El mes elegido todavía no ha llegado.
+
+            Antes, al cambiar de mes, la cabecera ya decía el nuevo y debajo
+            seguían las comandas del anterior hasta que contestaba Google (uno
+            o dos segundos, o mucho más sin cobertura). Tocar una en ese rato
+            la mandaba al mes nuevo, donde no está, y la entrega se perdía.
+            Mientras tanto no se enseña nada que se pueda tocar.
+          */
+          <FullCarregant
+            full={selectedSheetTab}
+            anterior={manifest.sheetTab}
+            online={online}
+            error={error}
+            onTornar={() => void handleTabSelect(manifest.sheetTab)}
+          />
         ) : (
           <>
             {activeTab === "avui" && (
@@ -1453,6 +1579,39 @@ function EmptyState({ online, syncing }: { online: boolean; syncing: boolean }) 
           ? "Selecciona una fulla del menú ☰ i prem Actualitzar."
           : "Connecta't a internet una vegada per descarregar les dades."}
       </p>
+    </div>
+  );
+}
+
+/** Mientras llega el mes elegido. Ver el comentario donde se usa. */
+function FullCarregant({
+  full,
+  anterior,
+  online,
+  error,
+  onTornar,
+}: {
+  full: string;
+  anterior: string;
+  online: boolean;
+  error: string | null;
+  onTornar: () => void;
+}) {
+  return (
+    <div className="soft-card mx-auto max-w-md px-5 py-6 text-center">
+      <p className="text-base font-semibold">
+        {online && !error ? `Carregant ${full}…` : `No es pot carregar ${full}`}
+      </p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {!online
+          ? "Sense cobertura. Quan torni, es carregarà sol."
+          : error
+            ? error
+            : "Un moment: les comandes que veies eren de " + anterior + "."}
+      </p>
+      <Button variant="secondary" className="mt-4" onClick={onTornar}>
+        Tornar a {anterior}
+      </Button>
     </div>
   );
 }

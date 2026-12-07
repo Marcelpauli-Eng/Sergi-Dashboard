@@ -105,12 +105,20 @@ export function planImportes(
   comandasExistentes: string[],
   ahora: string,
 ): PlanImportes {
-  const filaDe = new Map<string, number>();
+  /*
+    Todas las filas de cada comanda, no solo la primera.
+
+    En la hoja de verdad había 11 comandas repetidas (dos envíos a la vez de
+    la misma entrega: ver `flushOutbox`). Antes se actualizaba solo la
+    primera y `parseImportes` lee la última, así que corregir el importe de
+    una repetida no servía de nada: se escribía arriba y se seguía leyendo
+    el de abajo, también en la factura. Ahora se escriben todas igual.
+  */
+  const filesDe = new Map<string, number[]>();
   comandasExistentes.forEach((comanda, i) => {
     const limpio = text(comanda);
-    // +2: la fila 1 es la cabecera y la lista empieza en la 2. Si por lo que
-    // sea hubiera dos filas de la misma comanda, manda la primera.
-    if (limpio !== "" && !filaDe.has(limpio)) filaDe.set(limpio, i + 2);
+    // +2: la fila 1 es la cabecera y la lista empieza en la 2.
+    if (limpio !== "") filesDe.set(limpio, [...(filesDe.get(limpio) ?? []), i + 2]);
   });
 
   const plan: PlanImportes = { actualizar: [], nuevas: [] };
@@ -127,9 +135,9 @@ export function planImportes(
       ahora,
     ];
 
-    const existente = filaDe.get(entrada.orderId);
-    if (existente !== undefined) {
-      plan.actualizar.push({ fila: existente, valores });
+    const existents = filesDe.get(entrada.orderId);
+    if (existents) {
+      for (const fila of existents) plan.actualizar.push({ fila, valores });
       continue;
     }
 

@@ -24,6 +24,9 @@ import {
   parseTabMonth,
   pestanyaACrear,
   planDelFull,
+  seguentFull,
+  esPotCrear,
+  mesSeguent,
   sheetIdFrom,
 } from "../lib/sheet-tab.ts";
 
@@ -206,6 +209,44 @@ import {
 
   // Un documento sin meses se queda como está.
   assert.deepEqual(fullsDelSelector(["Comandes"], "2026-12"), ["Comandes"]);
+}
+
+// ── El mes que crea el botón del menú ────────────────────────────────────
+// Con las pestañas de verdad de la oficina: el nombre sale de cómo escribió
+// ese mismo mes la última vez, no de una tabla fija.
+{
+  const oficina = [
+    "OCT 24", "NOV 24", "DES 24", "GEN 24", "FEB 24", "MARÇ", "ABRIL", "MAIG", "JUNY",
+    "JUL 24", "AGO 24", "SET 25", "OCT 25", "NOV 25", "DES 25", "GEN 26", "FEB 26",
+    "MAR 26", "ABR 26", "MAI 26", "JUNY 26", "JUL 26", "SET 26", "OCT 26", "NOV 26", "DIC 26",
+  ];
+  assert.deepEqual(seguentFull(oficina), { nom: "GEN 27", de: "DIC 26" });
+  // Y el de después, el mismo estilo ("JUNY", no "JUN").
+  assert.deepEqual(seguentFull([...oficina, "GEN 27", "FEB 27", "MAR 27", "ABR 27", "MAI 27"]), {
+    nom: "JUNY 27",
+    de: "MAI 27",
+  });
+  // Diciembre: como lo escribió la última vez (DIC 26), no como la penúltima.
+  assert.equal(seguentFull([...oficina.slice(0, -1), "NOV 27"])?.nom, "DES 27");
+  assert.equal(seguentFull(["NOV 26", "DIC 26", "NOV 27"])?.nom, "DIC 27");
+  // Con el año de cuatro cifras se queda de cuatro.
+  assert.deepEqual(seguentFull(["Novembre 2025", "Octubre 2026"]), { nom: "Novembre 2026", de: "Octubre 2026" });
+  // Manda el mes del nombre, no dónde esté la pestaña.
+  assert.equal(seguentFull(["DIC 26", "NOV 26", "OCT 26"])?.de, "DIC 26");
+  // Una copia no da nombre a nada.
+  assert.equal(seguentFull(["Copia de GEN 26", "DIC 26"])?.nom, "GEN 27");
+  // Un mes que la oficina no ha escrito nunca: la abreviatura de siempre.
+  assert.deepEqual(seguentFull(["Octubre 2026"]), { nom: "NOV 26", de: "Octubre 2026" });
+  // Sin ningún mes, no hay de dónde copiar.
+  assert.equal(seguentFull(["Resum", "Factures"]), null);
+
+  // Hasta el mes que viene y no más.
+  assert.equal(mesSeguent("2026-12"), "2027-01");
+  assert.equal(mesSeguent("2026-09"), "2026-10");
+  assert.equal(esPotCrear("GEN 27", "2026-12"), true);
+  assert.equal(esPotCrear("FEB 27", "2026-12"), false, "recién creado enero, febrero aún no");
+  assert.equal(esPotCrear("NOV 26", "2026-12"), true, "un mes atrasado sí");
+  assert.equal(esPotCrear("Resum", "2026-12"), false);
 }
 
 // ── La cabecera de un full en blanco ─────────────────────────────────────

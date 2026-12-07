@@ -6,9 +6,10 @@
  * columna H de "Clients" en el documento privado (ver lib/clients.ts).
  */
 import "server-only";
-import { env } from "../env";
+import { ErrorAccionable, env } from "../env";
 import { today } from "../dates";
-import { noTabFoundMessage, parseTabMonth, pestanyaACrear, planDelFull } from "../sheet-tab";
+import { noTabFoundMessage, parseTabMonth, esPotCrear, pestanyaACrear, planDelFull, seguentFull } from "../sheet-tab";
+import { filaDeTitols } from "../sheet-rows.ts";
 import { type BossaClient, TAB_CLIENTS, bossesDeClients } from "../clients.ts";
 import { listSheetTabs, llegirCapcalera, oblidarPestanyes, range, sheetsFetch } from "./api";
 
@@ -256,4 +257,111 @@ export async function assegurarPestanya(origen: Origen, full: string): Promise<v
     origen.sheetId,
   );
   console.warn(`Creado el full "${pla.titol}" en "${origen.nom}".`);
+}
+
+/**
+ * Crea en el documento de siempre la pestaña del mes siguiente, desde el
+ * botón del menú de fulls.
+ *
+ * Hasta ahora la creaba la oficina a mano, y cada mes salía distinta: el
+ * DIC 26 llevaba una fila en blanco encima de los títulos y la app dejó de
+ * sincronizar todas las bosses. Aquí se hace siempre igual:
+ *
+ * 1. Se duplica el último mes, justo a su derecha. Se lleva los títulos, el
+ *    formato, los desplegables y la tabla tal cual estaban.
+ * 2. Se VACÍAN las filas de debajo de los títulos, no se borran. Una pestaña
+ *    con una sola fila no deja escribir a la oficina, y la tabla de Google
+ *    Sheets se quedaría sin filas. Vaciar solo quita lo escrito.
+ * 3. Si los títulos no estaban en la fila 1, se borran las filas de encima.
+ *
+ * Todo en UNA petición, que Google aplica entera o nada. Antes eran varias
+ * seguidas, y un fallo entre duplicar y vaciar dejaba un GEN 27 con todas las
+ * comandas de diciembre dentro: la app las leía como de enero, y volver a
+ * probar decía que ya existía. Para poder vaciar la copia en la misma
+ * petición se le da el número de pestaña nosotros (`newSheetId`).
+ *
+ * `esperat` es el nombre que enseñaba el botón. Si ya existe o ya no es el
+ * que toca, no se crea nada: así un doble toque no crea dos meses.
+ *
+ * Qué mes y con qué nombre lo decide `seguentFull`, que no habla con Google.
+ */
+export async function crearSeguentFull(esperat: string): Promise<{ nom: string; de: string }> {
+  const { sheetId } = origenPrincipal();
+  const tabs = await listSheetTabs(sheetId, { fresca: true });
+  if (tabs.some((t) => t.trim() === esperat.trim())) {
+    throw new ErrorAccionable(`Ja hi ha un full ${esperat}.`);
+  }
+  const pla = seguentFull(tabs);
+  if (!pla) {
+    throw new ErrorAccionable("No hi ha cap mes al document del qual copiar els títols.");
+  }
+  if (!esPotCrear(pla.nom, today(env.timezone).slice(0, 7))) {
+    throw new ErrorAccionable(`Encara és d'hora per crear ${pla.nom}: com a molt, el mes que ve.`);
+  }
+  if (pla.nom !== esperat) {
+    throw new ErrorAccionable(
+      `Ara el mes que toca crear és ${pla.nom}, no ${esperat}. Torna a obrir el menú.`,
+    );
+  }
+
+  const [props, capcalera] = await Promise.all([
+    sheetsFetch("?fields=sheets.properties(sheetId,title,index)", undefined, sheetId) as Promise<{
+      sheets?: { properties?: { sheetId?: number; title?: string; index?: number } }[];
+    }>,
+    sheetsFetch(
+      `/values/${encodeURIComponent(range("1:10", pla.de))}`,
+      undefined,
+      sheetId,
+    ) as Promise<{ values?: unknown[][] }>,
+  ]);
+  const font = props.sheets?.find((s) => s.properties?.title === pla.de)?.properties;
+  if (font?.sheetId === undefined) throw new ErrorAccionable(`No trobo el full ${pla.de}.`);
+  // La copia es igual que el original: los títols, en la misma fila.
+  const titols = filaDeTitols(capcalera.values ?? []);
+  if (titols < 0) {
+    throw new ErrorAccionable(
+      `${pla.de} no té títols a les primeres files: posa'ls-hi i torna-ho a provar.`,
+    );
+  }
+
+  // Un número de pestaña nuestro, para vaciarla en la misma petición. Si
+  // chocara con uno que ya hay, Google no hace nada y se puede volver a probar.
+  const nou = 100_000_000 + Math.floor(Math.random() * 2_000_000_000);
+  const requests: unknown[] = [
+    {
+      duplicateSheet: {
+        sourceSheetId: font.sheetId,
+        insertSheetIndex: (font.index ?? 0) + 1,
+        newSheetName: pla.nom,
+        newSheetId: nou,
+      },
+    },
+    // Sin `rows`: deja vacío lo escrito y no toca el formato.
+    { updateCells: { range: { sheetId: nou, startRowIndex: titols + 1 }, fields: "userEnteredValue" } },
+  ];
+  if (titols > 0) {
+    requests.push(
+      { deleteDimension: { range: { sheetId: nou, dimension: "ROWS", startIndex: 0, endIndex: titols } } },
+      // La cabecera fija arriba, que con las filas borradas ha subido.
+      {
+        updateSheetProperties: {
+          properties: { sheetId: nou, gridProperties: { frozenRowCount: 1 } },
+          fields: "gridProperties.frozenRowCount",
+        },
+      },
+    );
+  }
+
+  try {
+    await sheetsFetch(":batchUpdate", { method: "POST", body: JSON.stringify({ requests }) }, sheetId);
+  } catch (error) {
+    if (String(error).includes("already exists")) {
+      throw new ErrorAccionable(`Ja hi ha un full ${pla.nom}.`);
+    }
+    throw error;
+  } finally {
+    oblidarPestanyes(sheetId);
+  }
+  console.warn(`Creat el full "${pla.nom}" a partir de "${pla.de}".`);
+  return pla;
 }
