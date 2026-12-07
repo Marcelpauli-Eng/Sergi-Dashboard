@@ -1062,6 +1062,23 @@ export default function Dashboard({
           <p className="py-16 text-center text-base text-muted-foreground">Cargando…</p>
         ) : !manifest ? (
           <EmptyState online={online} syncing={syncing} />
+        ) : selectedSheetTab && manifest.sheetTab && manifest.sheetTab !== selectedSheetTab ? (
+          /*
+            El mes elegido todavía no ha llegado.
+
+            Antes, al cambiar de mes, la cabecera ya decía el nuevo y debajo
+            seguían las comandas del anterior hasta que contestaba Google (uno
+            o dos segundos, o mucho más sin cobertura). Tocar una en ese rato
+            la mandaba al mes nuevo, donde no está, y la entrega se perdía.
+            Mientras tanto no se enseña nada que se pueda tocar.
+          */
+          <FullCarregant
+            full={selectedSheetTab}
+            anterior={manifest.sheetTab}
+            online={online}
+            error={error}
+            onTornar={() => void handleTabSelect(manifest.sheetTab)}
+          />
         ) : (
           <>
             {activeTab === "avui" && (
@@ -1562,6 +1579,39 @@ function EmptyState({ online, syncing }: { online: boolean; syncing: boolean }) 
           ? "Selecciona una fulla del menú ☰ i prem Actualitzar."
           : "Connecta't a internet una vegada per descarregar les dades."}
       </p>
+    </div>
+  );
+}
+
+/** Mientras llega el mes elegido. Ver el comentario donde se usa. */
+function FullCarregant({
+  full,
+  anterior,
+  online,
+  error,
+  onTornar,
+}: {
+  full: string;
+  anterior: string;
+  online: boolean;
+  error: string | null;
+  onTornar: () => void;
+}) {
+  return (
+    <div className="soft-card mx-auto max-w-md px-5 py-6 text-center">
+      <p className="text-base font-semibold">
+        {online && !error ? `Carregant ${full}…` : `No es pot carregar ${full}`}
+      </p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {!online
+          ? "Sense cobertura. Quan torni, es carregarà sol."
+          : error
+            ? error
+            : "Un moment: les comandes que veies eren de " + anterior + "."}
+      </p>
+      <Button variant="secondary" className="mt-4" onClick={onTornar}>
+        Tornar a {anterior}
+      </Button>
     </div>
   );
 }

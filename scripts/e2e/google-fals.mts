@@ -93,6 +93,12 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     );
   }
   if (/^https:\/\/(maps|places|sheets)\.googleapis\.com\//.test(href)) {
+    // E2E_LENT="NOV 26": las lecturas de ese full tardan E2E_LENT_MS (3 s),
+    // para provocar que la respuesta de un mes llegue después que la de otro.
+    const lent = process.env.E2E_LENT;
+    if (lent && decodeURIComponent(href).includes(`'${lent}'!`)) {
+      await new Promise((r) => setTimeout(r, Number(process.env.E2E_LENT_MS ?? 3000)));
+    }
     carregar();
     const resposta = await sim.fetch(url, init);
     if ((init?.method ?? "GET") !== "GET" || sim.avisos.length) desar();

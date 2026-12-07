@@ -52,6 +52,17 @@ export default function NovaComanda({
   origen?: string;
 }) {
   const router = useRouter();
+  /*
+    El día de hoy, solo en el móvil (`null` mientras se pinta en el
+    servidor). El servidor no está en Madrid: entre las 00:00 y la 01:00 los
+    dos decían un día distinto y React tiraba la página entera al hidratar
+    —con lo que ya se hubiera escrito en el formulario—.
+  */
+  const avui = useSyncExternalStore(
+    () => () => {},
+    () => avuiLocal(),
+    () => null,
+  );
 
   /*
     El full donde se va a crear: el elegido a mano si lo hay, y si no, el que
@@ -338,8 +349,8 @@ export default function NovaComanda({
         </div>
 
         <p className="px-1 text-xs text-tertiary-foreground">
-          La data de creació la posa l&apos;app: avui,{" "}
-          {formatLongDate(avuiLocal())}. La comanda va
+          La data de creació la posa l&apos;app: avui
+          {avui ? `, ${formatLongDate(avui)}` : ""}. La comanda va
           a la bossa i des d&apos;allà se li assigna dia.
         </p>
 

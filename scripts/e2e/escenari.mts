@@ -86,15 +86,45 @@ export function muntarEscenari(sim: SimuladorSheets, avui: string): void {
   const ara = mesNom(0);
   const abans = mesNom(-1);
 
+  /*
+    Con E2E_VOLUM=1, lo de años de uso: 118 meses más de historia (60
+    comandas cada uno) y 500 comandas más en el mes en curso, repartidas
+    por los días del mes, unas entregadas y otras en la bossa.
+  */
+  const volum = process.env.E2E_VOLUM === "1";
+  const historia: { title: string; files: unknown[][] }[] = [];
+  const extra: Fila[] = [];
+  if (volum) {
+    for (let mes = -119; mes <= -2; mes++) {
+      historia.push({
+        title: mesNom(mes),
+        files: [CAP, ...Array.from({ length: 60 }, (_, i) => fila({ codi: `H${mes}_${i}`, client: `HISTORIC ${i}`, adreca: "Carrer Vell 1", poble: "08001 Barcelona", dia: dia(avui, mes, 0, 10, 0), estat: "Entregat" }, creada))],
+      });
+    }
+    for (let i = 0; i < 500; i++) {
+      const d = (i % 28) - 6;
+      extra.push({
+        codi: `V${i}`,
+        client: `VOLUM ${i}`,
+        adreca: `Carrer ${i}`,
+        poble: "08001 Barcelona",
+        dia: i % 5 === 0 ? "" : dia(avui, 0, d, d < 0 ? 11 : 0, 0),
+        estat: d < 0 && i % 5 !== 0 ? "Entregat" : "",
+        coords: [41.38 + (i % 50) / 1000, 2.1 + (i % 37) / 1000],
+      });
+    }
+  }
+
   sim.doc(OFICINA, [
+    ...historia,
     { title: abans, files: [CAP, ...nov.map((f) => fila(f, creada))] },
-    { title: ara, files: [CAP, ...dic.map((f) => fila(f, creada))] },
+    { title: ara, files: [CAP, ...[...dic, ...extra].map((f) => fila(f, creada))] },
   ]);
   // El mes en curso es una tabla de A a M, con 4 filas vacías al final.
   const taula: Taula = {
     nom: "Tabla_23",
     fila: 0,
-    fi: dic.length + 5,
+    fi: dic.length + extra.length + 5,
     col: 0,
     columnes: CAP.slice(0, COL("Comentaris/Observacions") + 1).map((nom) =>
       nom === "Data" || nom === "Data entrega"

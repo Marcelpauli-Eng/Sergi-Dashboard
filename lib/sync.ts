@@ -618,8 +618,18 @@ async function pujarTanda(): Promise<ResultadoEnvio> {
  * @param sheetTab - Pestaña del Sheet a leer. Si se pasa, se añade como
  *   parámetro al endpoint. Si no, el servidor usa la de env.
  */
+/**
+ * Para que una respuesta vieja no pise a una nueva.
+ *
+ * Cada vez que se pide el manifiesto se numera la petición; solo se guarda
+ * si nadie ha guardado ya una más nueva. Ver `refreshManifest`.
+ */
+let ultimaPeticio = 0;
+let ultimaDesada = 0;
+
 export async function refreshManifest(sheetTab?: string): Promise<void> {
   const tab = sheetTab ?? getSelectedTab();
+  const meva = ++ultimaPeticio;
   const url = tab
     ? `/api/manifest?tab=${encodeURIComponent(tab)}`
     : "/api/manifest";
@@ -637,6 +647,19 @@ export async function refreshManifest(sheetTab?: string): Promise<void> {
   }
 
   const manifest = (await response.json()) as Manifest;
+  /*
+    Cambiar de mes a medio camino.
+
+    Pulsando NOV 26 y enseguida DIC 26, si Google tardaba más con noviembre,
+    su respuesta llegaba la última y se guardaba encima: la pantalla decía
+    "DIC 26" y enseñaba las comandas de noviembre. Lo mismo con el refresco
+    de cada 20 segundos si se cambiaba de mes justo entonces. Ahora una
+    respuesta solo se guarda si es del mes que está elegido AHORA y si no se
+    ha guardado ya otra pedida después.
+  */
+  if ((getSelectedTab() ?? null) !== (tab ?? null)) return;
+  if (meva < ultimaDesada) return;
+  ultimaDesada = meva;
   await saveManifest(applyOutbox(manifest, await locallyAuthoritative()));
   await pruneOutbox();
 }
