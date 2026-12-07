@@ -66,26 +66,35 @@ const fila = (codi: string, client: string, dia = "") => {
 
 /** Las columnas, por su título. */
 const COL = (nom: string) => CAP.indexOf(nom);
-/** Lo que tiene el desplegable de Estat en la hoja: lo que se ha visto escrito. */
-const ESTATS = ["Entregat", "En curs"];
+/**
+ * El desplegable de Estat de la oficina, leído de la hoja de verdad (todas las
+ * tablas desde GEN 26 lo tienen igual). "Incidencia", sin acento.
+ */
+const ESTATS = ["Pendent", "Incidencia", "Entregat", "En curs"];
+/** El de Prioritat, igual. */
+const PRIORITATS = ["Urgent", "Normal", "P2", "P3"];
+/** La tabla de la oficina llega hasta "Comentaris/Observacions" (columna M). */
+const COLS_TAULA = CAP.indexOf("Comentaris/Observacions") + 1;
 
 /**
- * La tabla del DIC 26, como sale en la captura: títulos en la fila 2, Data
- * de tipo fecha ("d/mm/yyyy"), colores propios y filas vacías hasta la 22.
- * Los tipos de las otras columnas no se ven en la captura: son una suposición.
+ * La tabla del DIC 26, como es (exportada de la hoja de verdad): de A a M,
+ * Data y Data entrega de tipo fecha, Estat y Prioritat con desplegable, y
+ * filas vacías al final. Las columnas de la app (Incidencia, _lat… _precisio)
+ * quedan FUERA de la tabla, a su derecha. Aquí los títulos van en la fila 2,
+ * como estaba el día 1.
  */
 const TAULA_DIC: Taula = {
   nom: "Taula1",
   fila: 1,
   fi: 22,
   col: 0,
-  columnes: CAP.map((nom) =>
+  columnes: CAP.slice(0, COLS_TAULA).map((nom) =>
     nom === "Data" || nom === "Data entrega"
       ? { tipus: "DATA" as const }
       : nom === "Estat de l'entrega"
         ? { tipus: "DESPLEGABLE" as const, opcions: ESTATS }
         : nom === "Prioritat"
-          ? { tipus: "DESPLEGABLE" as const, opcions: ["Normal", "Urgent"] }
+          ? { tipus: "DESPLEGABLE" as const, opcions: PRIORITATS }
           : { tipus: "TEXT" as const },
   ),
   colors: { capcalera: "#5b5fc7", bandes: ["#ffffff", "#eef0fb"] },
@@ -497,7 +506,7 @@ await prova("marcar entregada a GEN 27: Estat del desplegable i hora llegible", 
   assert.equal(g1.deliveredTime, "10:58");
 });
 
-await pregunta("marcar una incidència: \"Incidència\" és al desplegable d'Estat?", async () => {
+await prova("marcar una incidència: \"Incidencia\" és una opció del desplegable", async () => {
   await sheets.writeDeliveries(
     [{ clientId: "x", orderId: "D2", status: "incidencia", note: "No hi era", recordedAt: new Date().toISOString() }],
     "DIC 26",
@@ -547,7 +556,19 @@ await prova("25 comandes noves a GEN 27: totes dins la taula", async () => {
   assert.equal((await sheets.readSheet("GEN 27")).orders.length, 25);
 });
 
-await pregunta("l'oficina omple totes les files buides de la taula i l'app n'afegeix una: queda dins?", async () => {
+await prova("l'oficina deixa 3 files buides i en Sergi n'afegeix 10 que faltaven: totes dins", async () => {
+  // Com a la fulla de veritat: la taula acaba 3 files més avall que l'última comanda.
+  const dic = sim.valors(OFICINA, "DIC 26");
+  for (let f = 5; f < 19; f++) dic[f] = fila(`O${f}`, `OFICINA ${f}`);
+  for (let i = 1; i <= 10; i++) {
+    await sheets.crearComanda({ id: `F${i}`, customer: `FALTAVA ${i}`, address: "C/ Falta 1" }, "DIC 26");
+  }
+  senseAvisos();
+  const [taula] = sim.taules(OFICINA, "DIC 26");
+  assert.equal(taula.fi - 19, 3 + 10, "les 3 buides hi segueixen, i les 10 noves a sobre");
+});
+
+await pregunta("l'oficina omple TOTES les files buides de la taula i l'app n'afegeix una: queda dins?", async () => {
   const dic = sim.valors(OFICINA, "DIC 26");
   for (let f = 5; f < 22; f++) dic[f] = fila(`O${f}`, `OFICINA ${f}`);
   await sheets.crearComanda({ id: "D99", customer: "APP", address: "C/ App 1" }, "DIC 26");

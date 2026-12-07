@@ -352,7 +352,13 @@ async function escriureEntregues(
         sheetTab: snapshot.sheetTab,
       });
     } else if (type === "status") {
-      enTodasLasFilas("status", record.status === "entregado" ? "Entregat" : "Incidència");
+      /*
+        "Incidencia" sin acento: es lo que tiene el desplegable de Estat en las
+        tablas de la oficina (Pendent, Incidencia, Entregat, En curs). Con el
+        acento no era ninguna de las opciones y Google marcaba la celda como
+        errónea. Al leer da igual: `parseStatus` no mira los acentos.
+      */
+      enTodasLasFilas("status", record.status === "entregado" ? "Entregat" : "Incidencia");
       enTodasLasFilas(
         "deliveredAt",
         formatSheetTimestamp(record.recordedAt, env.timezone),

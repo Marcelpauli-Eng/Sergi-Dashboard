@@ -319,7 +319,7 @@ function toStop(
       : null,
     incidentNote: recorded?.note ?? null,
     status: recorded?.status ?? "pendiente",
-    rawStatus: recorded ? (recorded.status === "entregado" ? "Entregat" : "Incidència") : "",
+    rawStatus: recorded ? (recorded.status === "entregado" ? "Entregat" : "Incidencia") : "",
     statusCategory: recorded 
       ? (recorded.status === "entregado" ? "entregat" : "incidencia")
       : "pendent",
