@@ -12,6 +12,7 @@ node scripts/e2e/t1-avui.mjs                  # Avui: entregar, desfer, incidèn
 scripts/e2e/arrencar.sh && node scripts/e2e/t2-fitxa-fulls-calendari.mjs
 scripts/e2e/arrencar.sh && node scripts/e2e/t3-resta.mjs
 scripts/e2e/arrencar.sh && node scripts/e2e/t4-factures-duplicat-escriptori.mjs
+scripts/e2e/arrencar.sh && node scripts/e2e/t5-cobraments.mjs   # emetre, enviada, cobrada, data, esborrar
 ```
 
 Necesitan Playwright con Chromium (`require("playwright")`). Cada paso apunta

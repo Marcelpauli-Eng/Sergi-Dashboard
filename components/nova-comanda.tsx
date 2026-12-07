@@ -7,7 +7,7 @@ import { ChevronDown, ChevronLeft, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { db } from "@/lib/db";
 import { getSelectedTab, refreshManifest, subscribeLocalPrefs } from "@/lib/sync";
-import { formatLongDate } from "@/lib/dates";
+import { avuiLocal, formatLongDate } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import CampAdreca from "@/components/camp-adreca";
 import type { LlocTriat } from "@/lib/llocs";
@@ -339,7 +339,7 @@ export default function NovaComanda({
 
         <p className="px-1 text-xs text-tertiary-foreground">
           La data de creació la posa l&apos;app: avui,{" "}
-          {formatLongDate(new Date().toISOString().slice(0, 10))}. La comanda va
+          {formatLongDate(avuiLocal())}. La comanda va
           a la bossa i des d&apos;allà se li assigna dia.
         </p>
 

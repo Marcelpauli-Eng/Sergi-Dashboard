@@ -30,6 +30,7 @@ import {
   type HojaOpciones,
 } from "@/lib/factura-hoja";
 import { descargarPdf } from "@/lib/pdf";
+import { avuiLocal } from "@/lib/dates";
 
 /**
  * Factura del mes en el formato de FactuSOL.
@@ -232,7 +233,8 @@ export default function Factura({
   );
   const totales = useMemo(() => calcularTotales(lineas), [lineas]);
   const paginas = useMemo(() => paginar(lineas), [lineas]);
-  const hoy = new Date().toISOString().slice(0, 10);
+  // El día del móvil, no el de UTC: ver `avuiLocal`.
+  const hoy = avuiLocal();
 
   /** Las hojas ya compuestas, listas para el dibujante que sea. */
   const hojasPdf = (numero: string) =>

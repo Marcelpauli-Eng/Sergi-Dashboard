@@ -11,7 +11,7 @@
  */
 
 import assert from "node:assert/strict";
-import { getWeekGrid, getMonthGrid, parseSheetTime } from "../lib/dates.ts";
+import { avuiLocal, getWeekGrid, getMonthGrid, parseSheetTime } from "../lib/dates.ts";
 
 // ── La semana va de lunes a domingo ──────────────────────────────────────
 {
@@ -84,6 +84,18 @@ import { getWeekGrid, getMonthGrid, parseSheetTime } from "../lib/dates.ts";
   assert.equal(parseSheetTime(null), null);
   // Una hora imposible no se enseña como si fuera buena.
   assert.equal(parseSheetTime("08/08/2026 25:70"), null);
+}
+
+// ── El día de hoy en el móvil, no en UTC ─────────────────────────────────
+// Una factura emitida a las 00:30 en Madrid salía con la fecha de ayer.
+{
+  const tzAbans = process.env.TZ;
+  process.env.TZ = "Europe/Madrid";
+  assert.equal(avuiLocal(new Date("2026-12-07T23:30:00Z")), "2026-12-08", "00:30 a Madrid ja és dia 8");
+  assert.equal(avuiLocal(new Date("2026-06-30T22:30:00Z")), "2026-07-01", "estiu: 00:30 del dia 1");
+  assert.equal(avuiLocal(new Date("2026-12-07T10:00:00Z")), "2026-12-07");
+  if (tzAbans === undefined) delete process.env.TZ;
+  else process.env.TZ = tzAbans;
 }
 
 console.log("✓ lib/dates.ts — semanas, meses y horas de entrega");

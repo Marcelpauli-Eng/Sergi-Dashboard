@@ -8,6 +8,20 @@
 export type DateString = string; // YYYY-MM-DD
 
 /** El "hoy" del negocio, en la zona horaria configurada. */
+/**
+ * El día de hoy según el reloj del MÓVIL, "AAAA-MM-DD".
+ *
+ * Para la pantalla, que no sabe la zona del servidor. No vale
+ * `new Date().toISOString().slice(0, 10)`: eso es el día en UTC, y en Madrid
+ * entre las 00:00 y la 01:00 (las 02:00 en verano) todavía es ayer. Así una
+ * factura emitida a las 00:30 del día 1 salía con fecha del último día del
+ * mes anterior.
+ */
+export function avuiLocal(ara: Date = new Date()): DateString {
+  const dd = (n: number) => String(n).padStart(2, "0");
+  return `${ara.getFullYear()}-${dd(ara.getMonth() + 1)}-${dd(ara.getDate())}`;
+}
+
 export function today(timezone: string): DateString {
   // en-CA da directamente el formato YYYY-MM-DD.
   return new Intl.DateTimeFormat("en-CA", {
