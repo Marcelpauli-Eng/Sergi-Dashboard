@@ -12,7 +12,10 @@
 import assert from "node:assert/strict";
 import {
   NO_PRIORITY,
+  celaPerEscriure,
+  celaPerReescriure,
   columnLetter,
+  comText,
   filaNovaComanda,
   parseNumber,
   parsePriority,
@@ -171,12 +174,13 @@ import type { ColumnKey } from "../lib/sheet-schema.ts";
     real as Partial<Record<ColumnKey, number>>,
   );
 
-  assert.equal(fila[6], "C260700999X", "el nº de comanda no cae en su columna");
-  assert.equal(fila[1], "TALLERS PRAT");
-  assert.equal(fila[3], "08500 Vic");
-  assert.equal(fila[4], "650 11 22 33");
+  // El texto, con su apóstrofo (ver más abajo); la fecha, sin él.
+  assert.equal(fila[6], "'C260700999X", "el nº de comanda no cae en su columna");
+  assert.equal(fila[1], "'TALLERS PRAT");
+  assert.equal(fila[3], "'08500 Vic");
+  assert.equal(fila[4], "'650 11 22 33");
   assert.equal(fila[0], "12/09/2026");
-  assert.equal(fila[12], "Trucar abans");
+  assert.equal(fila[12], "'Trucar abans");
   assert.equal(fila.length, 13);
   // Los huecos, vacíos de verdad y no agujeros.
   for (const i of [2, 5, 7, 8, 9, 10, 11]) {
@@ -191,7 +195,61 @@ import type { ColumnKey } from "../lib/sheet-schema.ts";
     { id: "A-1", customer: "  ", notes: "hola", driverId: "sergi" },
     { id: 0, customer: 1, notes: 2 },
   );
-  assert.deepEqual(fila, ["A-1", "", "hola"], "un campo vacío o sin columna se ha colado");
+  assert.deepEqual(fila, ["'A-1", "", "'hola"], "un campo vacío o sin columna se ha colado");
+}
+
+// ── El texto se escribe como texto ───────────────────────────────────────
+// Visto en una copia de la hoja de verdad: sin el apóstrofo Google convierte
+// lo que se parece a otra cosa. El teléfono "+34 600…" salía #ERROR!, el
+// "00123" perdía los ceros y la comanda "1308.008899" se guardaba como el
+// número 1.308.008.899: al releer, la app ya no la encontraba por su número.
+{
+  for (const raro of [
+    "+34 600 00 00 00", "00123", "1308.008899", "=1+1", "(1)", "1/2", "1.5",
+    "12,5", "1e5", "TRUE", "50%", "3€", "1:30", "#N/A", "+ info", "'cometa",
+  ]) {
+    assert.equal(celaPerEscriure("id", raro), `'${raro}`, `"${raro}" no va com a text`);
+    assert.equal(celaPerEscriure("phone", raro), `'${raro}`);
+    assert.equal(celaPerEscriure("notes", raro), `'${raro}`);
+  }
+  // Lo que es una fecha sí se tiene que convertir: sin apóstrofo.
+  assert.equal(celaPerEscriure("creationDate", "08/12/2026"), "08/12/2026");
+  assert.equal(celaPerEscriure("deliveredAt", "08/12/2026 13:50"), "08/12/2026 13:50");
+  assert.equal(celaPerEscriure("date", "2026-12-08"), "2026-12-08");
+  // Un número, tal cual; vaciar una celda es "" y no un apóstrofo solo.
+  assert.equal(celaPerEscriure("lat", 41.3851), 41.3851);
+  assert.equal(celaPerEscriure("status", ""), "");
+  assert.equal(comText(""), "");
+  // "Entregat" con apóstrofo deja la celda igual (visto): el desplegable lo
+  // reconoce.
+  assert.equal(celaPerEscriure("status", "Entregat"), "'Entregat");
+}
+
+// ── Copiar una celda sin cambiarla (mover de full, deshacer un borrado) ──
+{
+  const c = celaPerReescriure;
+  // El texto, como texto, aunque se vea como un número.
+  assert.equal(c("00123", "00123", "id"), "'00123");
+  assert.equal(c("+34 600 00 00 00", "+34 600 00 00 00", "phone"), "'+34 600 00 00 00");
+  assert.equal(c("1/2 palet", "1/2 palet", "measures"), "'1/2 palet");
+  assert.equal(c("=1+1", "=1+1", "notes"), "'=1+1");
+  // La fecha con su año y su hora, aunque se vea sin ellas.
+  const dia8 = 46364; // 08/12/2026
+  assert.equal(c(dia8, "8/12/2026", "creationDate"), "08/12/2026");
+  assert.equal(c(dia8 + (13 * 60 + 50) / 1440, "8/12/2026", "deliveredAt"), "08/12/2026 13:50");
+  assert.equal(c(dia8 + (9 * 60 + 5) / 1440, "8/12", "date"), "08/12/2026 09:05");
+  // Un número escrito en la columna de la fecha que se ve como número.
+  assert.equal(c(5, "5", "creationDate"), "5");
+  // Las coordenadas, enteras: se ven recortadas.
+  assert.equal(c(41.618699912, "41,6187", "lat"), 41.618699912);
+  // El resto, como se ve: Google lo vuelve a leer igual y con su aspecto.
+  assert.equal(c(1308008899, "1.308.008.899", "id"), "1.308.008.899");
+  assert.equal(c(268.53, "268,53€", undefined), "268,53€");
+  assert.equal(c(972476773, "972476773", "phone"), "972476773");
+  assert.equal(c(true, "TRUE", undefined), true);
+  // Vacía es vacía.
+  assert.equal(c("", "", "notes"), "");
+  assert.equal(c(undefined, undefined, "notes"), "");
 }
 
 console.log("✓ lib/sheet-cells.ts — las celdas se leen como las escribe la oficina");

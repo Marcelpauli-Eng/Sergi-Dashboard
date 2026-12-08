@@ -4,8 +4,8 @@
  */
 import "server-only";
 import { parseSheetDate } from "../dates";
-import { comprovarNoFacturades, parseImportesFactura } from "../factura.ts";
-import { parseNumber, text } from "../sheet-cells.ts";
+import { comprovarNoFacturades, parseImportesFactura, partirComandesFactura, unirComandesFactura } from "../factura.ts";
+import { comText, parseNumber, text } from "../sheet-cells.ts";
 import { type EstatFactura, type FacturaEmitida } from "../types";
 import { idPestanya, oblidarPestanyes, range, sheetsFetch } from "./api";
 import { docFacturas, tabsFacturas } from "./document-privat";
@@ -119,10 +119,10 @@ function filaAFactura(fila: unknown[]): FacturaEmitida | null {
   const numero = parseNumber(fila[0]);
   if (numero === null) return null;
 
-  const comandas = text(fila[3]).split(",").map((c) => c.trim()).filter(Boolean);
   // NO vale partir por comas: la coma también es el separador decimal de
   // cada importe. Ver `parseImportesFactura`.
   const importes = parseImportesFactura(text(fila[4]));
+  const comandas = partirComandesFactura(text(fila[3]));
   const grups = text(fila[11]).split(";").map((g) => g.trim());
   const ids = text(fila[12]).split(";").map((g) => g.trim());
 
@@ -231,7 +231,9 @@ nomPrincipal?: string,
     numero,
     `'${datos.fecha}`,
     `'${datos.periodo}`,
-    datos.lineas.map((l) => l.comanda).join(", "),
+    // Con apóstrofo, como la fecha: una factura de una sola comanda
+    // "1308.008899" guardaba el número 1308008899, y la "00123", 123.
+    comText(unirComandesFactura(datos.lineas.map((l) => l.comanda))),
     // Con ";" y no con ", ": el importe lleva coma decimal dentro y una
     // lista separada por comas no se puede volver a partir.
     datos.lineas.map((l) => importeSheet(l.importe)).join("; "),
@@ -239,7 +241,8 @@ nomPrincipal?: string,
     importeSheet(datos.iva),
     importeSheet(datos.irpf),
     importeSheet(datos.total),
-    datos.client ?? "",
+    // El código del cliente, igual: "007" no es 7.
+    comText(datos.client ?? ""),
     ESTAT_FACTURA_SHEET.emesa,
     // Con apóstrofo, como la fecha: un nombre no se interpreta. Sin ";"
     // dentro, que es el separador.

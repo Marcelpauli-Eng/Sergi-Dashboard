@@ -46,6 +46,11 @@
  *   del tipo de la columna de la tabla.
  * - [suposició] Una fila insertada con insertDimension justo debajo de una
  *   tabla no la alarga.
+ * - [visto] Borrar TODAS las filas de datos de una tabla no da error: se
+ *   queda en solo los títulos. Escribir después justo debajo, sin insertar,
+ *   no la alarga: la fila queda fuera, sin desplegables.
+ * - [visto] Lo que convierte USER_ENTERED, con los códigos raros que
+ *   aparecen en las hojas: ver `interpretar`.
  * - [suposició] Borrar la fila de títulos de una tabla es un error.
  */
 
@@ -53,9 +58,24 @@ export interface Format {
   /** Color de fondo, "#rrggbb". */
   fons?: string;
   negreta?: boolean;
-  /** Formato de número de fecha, si lo tiene. */
-  numero?: "DATA" | "DATA_HORA";
+  /** Formato de número (fecha, miles, €…), si lo tiene. */
+  numero?: FormatNumero;
 }
+
+/**
+ * Cómo se ve un número. Los de fecha ("DATA", "DATA_HORA") los pone la
+ * plantilla o la propia escritura; el resto, solo la escritura: es lo que
+ * Google deduce de lo que se teclea ("3€" se ve con €, "1.5" como "1.5").
+ */
+export type FormatNumero =
+  | "DATA"
+  | "DATA_HORA"
+  | `DIA_MES${"/" | "-" | "."}`
+  | "ISO"
+  | "MILERS"
+  | "PERCENT"
+  | "EUR"
+  | "HORA";
 
 export type TipusColumna = "TEXT" | "DATA" | "NUMERO" | "DESPLEGABLE";
 
@@ -136,31 +156,88 @@ function dataDeSerial(n: number, ambHora: boolean): string {
   return `${dia} ${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`;
 }
 
-/** Lo que haría Google con un texto tecleado, en una hoja en castellano. */
-function interpretar(v: unknown): { valor: unknown; data?: "DATA" | "DATA_HORA" } {
+/** Los errores de Google, que se leen como su texto. */
+const ERRORS = ["#ERROR!", "#N/A", "#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#NUM!", "#NULL!"];
+
+/** Una fórmula: solo se sabe calcular la aritmética; lo demás es un error. */
+function formula(expr: string): unknown {
+  if (!/^[\d\s+\-*/().,]+$/.test(expr)) return "#ERROR!";
+  try {
+    const n = Function(`"use strict"; return (${expr.replace(/,/g, ".")});`)() as unknown;
+    return typeof n === "number" && Number.isFinite(n) ? n : "#ERROR!";
+  } catch {
+    return "#ERROR!";
+  }
+}
+
+const esDia = (d: number, m: number) => d >= 1 && d <= 31 && m >= 1 && m <= 12;
+
+/**
+ * Lo que haría Google con un texto tecleado, en una hoja en castellano.
+ *
+ * [visto] Todo esto, en una copia de la hoja de verdad (DIC 26 de
+ * Bricomuebles, a USER_ENTERED, leído con y sin formato):
+ *
+ *   "00123" → 123             "0034690141713" → 34690141713
+ *   "12,5" → 12,5             "1308.008928" → 1.308.008.928
+ *   "1/2", "1-2", "1.5" → fecha de este año, vista igual que se escribió
+ *   "2026-12-09" → fecha, vista "2026-12-09"
+ *   "=1+1" → 2 (fórmula)      "=)" → #ERROR!
+ *   "+34690141713" → 34690141713 (fórmula)
+ *   "+34 600 000 000", "+ info al 600" → #ERROR!
+ *   "-5" → -5   pero "- portar carretó", "-fràgil", "--" → texto
+ *   "(1)" → -1  "1e5" → 100000  "50%" → 0,5  "3€" → 3 (vista "3€")
+ *   "1:30" → 0,0625 (vista "1:30")  "TRUE" → verdadero  "VERDADERO" → texto
+ *   "#N/A" → el error #N/A
+ *   "12345678901234567890" → texto (demasiadas cifras)
+ *   "12/13", "C26-01/2", "1/2 palet", "A;B", "C1, C2" → texto
+ *   "'00123" → "00123" y "''doble" → "'doble": el apóstrofo no se guarda.
+ */
+function interpretar(v: unknown): { valor: unknown; format?: FormatNumero } {
   if (typeof v !== "string") return { valor: v };
   if (v.startsWith("'")) return { valor: v.slice(1) };
+  if (v.startsWith("=")) return { valor: formula(v.slice(1)) };
+  if (v.startsWith("+")) return { valor: /^\+\d+(,\d+)?$/.test(v) ? Number(v.slice(1).replace(",", ".")) : "#ERROR!" };
+  if (ERRORS.includes(v)) return { valor: v };
+  if (/^(true|false)$/i.test(v)) return { valor: v.toLowerCase() === "true" };
+
   const iso = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (iso) return { valor: serial(+iso[1], +iso[2], +iso[3]), data: "DATA" };
+  if (iso) return { valor: serial(+iso[1], +iso[2], +iso[3]), format: "ISO" };
   const es = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?:\s+(\d{1,2}):(\d{2}))?$/);
   if (es) {
     const any = es[3].length === 2 ? 2000 + Number(es[3]) : Number(es[3]);
     const ambHora = es[4] !== undefined;
     return {
       valor: serial(any, +es[2], +es[1], ambHora ? +es[4] : 0, ambHora ? +es[5] : 0),
-      data: ambHora ? "DATA_HORA" : "DATA",
+      format: ambHora ? "DATA_HORA" : "DATA",
     };
   }
+  // Demasiadas cifras para un número: se queda en texto.
+  if (/^-?\d{16,}$/.test(v)) return { valor: v };
   if (/^-?\d+(,\d+)?$/.test(v)) return { valor: Number(v.replace(",", ".")) };
-  // "1.5": día y mes (de este año). "2.1734": mes y año.
-  const dm = v.match(/^(\d{1,2})\.(\d{1,2})$/);
-  if (dm && +dm[1] >= 1 && +dm[1] <= 31 && +dm[2] >= 1 && +dm[2] <= 12) {
-    return { valor: serial(new Date().getFullYear(), +dm[2], +dm[1]), data: "DATA" };
+  const neg = v.match(/^\((\d+(?:,\d+)?)\)$/);
+  if (neg) return { valor: -Number(neg[1].replace(",", ".")) };
+  if (/^\d+(,\d+)?[eE][+-]?\d+$/.test(v)) return { valor: Number(v.replace(",", ".")) };
+  const pct = v.match(/^(-?\d+(?:,\d+)?)%$/);
+  if (pct) return { valor: Number(pct[1].replace(",", ".")) / 100, format: "PERCENT" };
+  const eur = v.match(/^(-?\d+(?:,\d+)?)\s?€$/);
+  if (eur) return { valor: Number(eur[1].replace(",", ".")), format: "EUR" };
+  const hora = v.match(/^(\d{1,2}):(\d{2})$/);
+  if (hora && +hora[1] < 24 && +hora[2] < 60) return { valor: (+hora[1] * 60 + +hora[2]) / 1440, format: "HORA" };
+  // "1/2", "1-2", "1.5": día y mes de este año. "2.1734": mes y año.
+  const dm = v.match(/^(\d{1,2})([/.-])(\d{1,2})$/);
+  if (dm && esDia(+dm[1], +dm[3])) {
+    return {
+      valor: serial(new Date().getFullYear(), +dm[3], +dm[1]),
+      format: `DIA_MES${dm[2] as "/" | "-" | "."}`,
+    };
   }
   const my = v.match(/^(\d{1,2})\.(\d{4})$/);
-  if (my && +my[1] >= 1 && +my[1] <= 12) return { valor: serial(+my[2], +my[1], 1), data: "DATA" };
+  if (my && +my[1] >= 1 && +my[1] <= 12) return { valor: serial(+my[2], +my[1], 1), format: "DATA" };
   // El punto, de miles, aunque los grupos no sean de tres.
-  if (/^-?\d+(\.\d{3,})+(,\d+)?$/.test(v)) return { valor: Number(v.replace(/\./g, "").replace(",", ".")) };
+  if (/^-?\d+(\.\d{3,})+(,\d+)?$/.test(v)) {
+    return { valor: Number(v.replace(/\./g, "").replace(",", ".")), format: "MILERS" };
+  }
   return { valor: v };
 }
 
@@ -300,7 +377,9 @@ export class SimuladorSheets {
     if (t) return t.columnes[col - t.col];
     const opcions = p.desplegables[fila]?.[col];
     if (opcions) return { tipus: "DESPLEGABLE", opcions };
-    if (p.formats[fila]?.[col]?.numero) return { tipus: "DATA" };
+    // Solo un formato de fecha: el de miles o el de € no esperan nada.
+    const numero = p.formats[fila]?.[col]?.numero;
+    if (numero === "DATA" || numero === "DATA_HORA") return { tipus: "DATA" };
     return null;
   }
 
@@ -385,13 +464,14 @@ export class SimuladorSheets {
       filaValors.forEach((v, j) => {
         const c = col + j;
         while (cel.length < c) cel.push("");
-        const { valor, data } = mode === "USER_ENTERED" ? interpretar(v) : { valor: v, data: undefined };
+        const { valor, format } = mode === "USER_ENTERED" ? interpretar(v) : { valor: v, format: undefined };
         cel[c] = valor;
         // [visto] En una fila recién insertada, la columna de fecha de la tabla
         // se queda con el formato que haya heredado: no coge uno sola.
         const dataDeTaula = this.taulaDe(full, f, c)?.columnes[c - (this.taulaDe(full, f, c)?.col ?? 0)]?.tipus === "DATA";
-        if (data && !full.formats[f]?.[c]?.numero && !(filaInserida && dataDeTaula)) {
-          (full.formats[f] ??= [])[c] = { ...full.formats[f]?.[c], numero: data };
+        const esData = format === "DATA" || format === "DATA_HORA" || format === "ISO" || format?.startsWith("DIA_MES");
+        if (format && !full.formats[f]?.[c]?.numero && !(filaInserida && dataDeTaula && esData)) {
+          (full.formats[f] ??= [])[c] = { ...full.formats[f]?.[c], numero: format };
         }
         if (buida(valor)) return;
         const avisa = (motiu: string) =>
@@ -411,13 +491,28 @@ export class SimuladorSheets {
 
   /** Cómo se ve una celda (FORMATTED_VALUE), en castellano. */
   private comEsVeu(p: Pestanya, fila: number, col: number, v: unknown): unknown {
+    if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
     if (typeof v !== "number") return v;
     // [visto] Por el formato de la celda: el tipo de la columna no basta.
     const numero = p.formats[fila]?.[col]?.numero;
     if (numero === "DATA_HORA") return dataDeSerial(v, true);
     // [visto] "d/MM/yyyy" con hora dentro enseña solo el día.
     if (numero === "DATA") return dataDeSerial(v, false);
-    return String(v).replace(".", ",");
+    const d = new Date(EPOCA + Math.floor(v) * 86_400_000);
+    if (numero === "ISO") return d.toISOString().slice(0, 10);
+    if (numero?.startsWith("DIA_MES")) return `${d.getUTCDate()}${numero.slice(7)}${d.getUTCMonth() + 1}`;
+    if (numero === "HORA") {
+      const min = Math.round((v - Math.floor(v)) * 1440);
+      return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`;
+    }
+    const coma = (n: number) => String(n).replace(".", ",");
+    if (numero === "PERCENT") return `${coma(Math.round(v * 10000) / 100)}%`;
+    if (numero === "EUR") return `${coma(v)}€`;
+    if (numero === "MILERS") {
+      const [ent, dec] = String(Math.abs(v)).split(".");
+      return `${v < 0 ? "-" : ""}${ent.replace(/\B(?=(\d{3})+(?!\d))/g, ".")}${dec ? `,${dec}` : ""}`;
+    }
+    return coma(v);
   }
 
   private llegir(docId: string, a1: string, unformatted: boolean): Response {

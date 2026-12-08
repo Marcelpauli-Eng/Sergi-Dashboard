@@ -334,6 +334,27 @@ export function parseImportesFactura(cru: string): number[] {
   return partes.map((parte) => parseImporte(parte) ?? 0);
 }
 
+/**
+ * Las comandas de una factura, en UNA celda.
+ *
+ * Separadas por ", ", como siempre, salvo que alguna lleve una coma dentro
+ * ("C1, C2" es un número de comanda que existe): al releerla saldrían más
+ * comandas que importes y cada línea se quedaría con el importe de la de al
+ * lado. Entonces van separadas por "; " y con un ";" delante que lo dice:
+ * "; C1, C2; C3". Sin esa marca no se sabría cuál de las dos es —"C1, C2; C3"
+ * se puede partir bien de las dos maneras—. Ver `partirComandesFactura`.
+ */
+export function unirComandesFactura(comandes: readonly string[]): string {
+  if (!comandes.some((c) => c.includes(","))) return comandes.join(", ");
+  return `; ${comandes.map((c) => c.replace(/;/g, ",")).join("; ")}`;
+}
+
+/** Deshace `unirComandesFactura`, y lee igual las facturas de antes. */
+export function partirComandesFactura(cru: string): string[] {
+  const sep = cru.trimStart().startsWith(";") ? ";" : ",";
+  return cru.split(sep).map((c) => c.trim()).filter(Boolean);
+}
+
 /* ── Lo que ya está facturado ───────────────────────────────────────────── */
 
 type LiniaEmesa = { comanda: string; grup?: string; id?: string };

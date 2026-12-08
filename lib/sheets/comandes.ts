@@ -8,7 +8,7 @@ import { ErrorAccionable, env } from "../env";
 import { formatSheetTimestamp, today } from "../dates";
 import { type ImporteEntrada } from "../importes.ts";
 import { type AvisEntrada, CABECERA_AVISOS, TAB_AVISOS, filesAvisos } from "../avisos.ts";
-import { columnLetter, filaNovaComanda, text } from "../sheet-cells.ts";
+import { celaPerEscriure, celaPerReescriure, columnLetter, filaNovaComanda, text } from "../sheet-cells.ts";
 import { type ColumnKey, MANAGED_COLUMNS, canonicalHeader, normalizeHeader } from "../sheet-schema";
 import { construirComandes, filaDeTitols } from "../sheet-rows.ts";
 import { adrecaCompleta } from "../maps";
@@ -42,6 +42,12 @@ export interface SheetSnapshot {
    * Lo que se escriba EN la cabecera va aquí (ver `ensureManagedColumns`).
    */
   filaTitols: number;
+  /**
+   * La hoja tal y como se leyó, sin formato: lo que hay de verdad en cada
+   * celda. Hace falta para copiar una fila sin cambiarla (ver
+   * `celaPerReescriure`).
+   */
+  valors: unknown[][];
 }
 
 /**
@@ -135,7 +141,16 @@ export async function readSheet(
     // factura de otro. Sin código (un solo cliente) no hay nada que separar.
     if (origen.client?.trim()) order.billingClient = origen.client.trim();
   }
-  return { orders, headerMap, skipped, sheetTab: tab, origen, files: rows.length, filaTitols };
+  return {
+    orders,
+    headerMap,
+    skipped,
+    sheetTab: tab,
+    origen,
+    files: rows.length,
+    filaTitols,
+    valors: rows,
+  };
 }
 
 /**
@@ -242,7 +257,8 @@ async function writeCells(
       const columnIndex = headerMap[update.column];
       if (columnIndex === undefined) return null;
       const a1 = `${columnLetter(columnIndex)}${update.rowNumber}`;
-      return { range: range(a1, tab), values: [[update.value]] };
+      // El texto, como texto: ver `celaPerEscriure`.
+      return { range: range(a1, tab), values: [[celaPerEscriure(update.column, update.value)]] };
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
@@ -545,6 +561,7 @@ export async function crearComanda(
     await assegurarPestanya(origen, full);
   }
 
+  validarCodi(dades.id);
   const snapshot = await readSheet(full, origen);
 
   /*
@@ -649,6 +666,20 @@ export async function crearComanda(
       ? (full ?? (await resolverPestanya(origenPrincipal())))
       : (snapshot.sheetTab ?? ""),
   };
+}
+
+/**
+ * Un número de comanda que la app pueda distinguir de los demás.
+ *
+ * Con ":" o "#" no: son los separadores de la clave interna. "2:15" en el
+ * full principal se tomaba por la comanda 15 de la bossa "2" —la entrega se
+ * escribía en otro documento y no encontraba nada—, y "748#2" es la clave de
+ * la segunda parte de la 748: dos comandas con la misma clave.
+ */
+function validarCodi(codi: string): void {
+  if (/[:#]/.test(codi)) {
+    throw new ErrorAccionable(`El número de comanda no pot portar ":" ni "#" (${codi}).`);
+  }
 }
 
 /** Una dirección ya elegida en el buscador, tal y como se guarda. */
@@ -793,6 +824,7 @@ async function canviDeCodi(
   snapshot: SheetSnapshot,
 ): Promise<{ codi: string; id: string; importe?: number }> {
   if (codi === "") throw new ErrorAccionable("El número de comanda no pot quedar buit.");
+  validarCodi(codi);
   if (order.parts > 1) {
     throw new ErrorAccionable(
       `La comanda ${order.codi} té ${order.parts} parts. Canvia-li el número al full, ` +
@@ -872,8 +904,8 @@ export async function moureComandes(
       undefined,
       origen.sheetId,
     )) as { values?: unknown[][] }).values ?? [];
-  // Valores formateados, tal y como se ven: fechas e importes se reescriben
-  // igual con USER_ENTERED en el mismo documento.
+  // Cómo se ven, además de lo que son (`snapshot.valors`): cada celda se
+  // copia con lo uno o lo otro según qué sea. Ver `celaPerReescriure`.
   // Cada cabecera, en SU fila: un full puede tenerla en la 2 y el otro no.
   const filaDesti = destiSnapshot.filaTitols;
   const [filesOrigen, [cabDesti = []]] = await Promise.all([
@@ -896,8 +928,8 @@ export async function moureComandes(
   const perdudes = new Set<string>();
   const noves = orders.map((order) => {
     const valors: unknown[] = [];
-    (filesOrigen[order.rowNumber - 1] ?? []).forEach((valor, i) => {
-      if (valor === "" || valor === null || valor === undefined) return;
+    filaPerCopiar(snapshot, order.rowNumber, filesOrigen[order.rowNumber - 1]).forEach((valor, i) => {
+      if (valor === "") return;
       const j = columnaDesti(i);
       if (j < 0) perdudes.add(String(cabOrigen[i] ?? i + 1));
       else valors[j] = valor;
@@ -918,17 +950,66 @@ export async function moureComandes(
 
   const gid = await idPestanya(origen.sheetId, tabOrigen);
   if (gid === null) throw new ErrorAccionable(`No trobo el full ${tabOrigen} per esborrar-les.`);
-  // De abajo arriba: borrar una fila sube las de debajo, no las de encima.
-  const requests = orders
-    .map((o) => o.rowNumber)
-    .sort((a, b) => b - a)
-    .map((fila) => ({
-      deleteDimension: {
-        range: { sheetId: gid, dimension: "ROWS", startIndex: fila - 1, endIndex: fila },
-      },
-    }));
-  await sheetsFetch(":batchUpdate", { method: "POST", body: JSON.stringify({ requests }) }, origen.sheetId);
+  await treureFiles(snapshot, gid, orders.map((o) => o.rowNumber));
   return { mogudes: orders.map((o) => o.id), de: tabOrigen };
+}
+
+/**
+ * Una fila tal y como hay que volver a escribirla para que quede igual.
+ *
+ * `vista` es la misma fila leída con formato. Ver `celaPerReescriure`: con
+ * solo lo que se ve, un "00123" escrito como texto se volvía 123 y la hora
+ * de la entrega se perdía.
+ */
+function filaPerCopiar(
+  snapshot: SheetSnapshot,
+  rowNumber: number,
+  vista: unknown[] = [],
+): (string | number | boolean)[] {
+  const cru = snapshot.valors[rowNumber - 1] ?? [];
+  const claus = new Map<number, ColumnKey>();
+  for (const [clau, i] of Object.entries(snapshot.headerMap) as [ColumnKey, number][]) {
+    if (!claus.has(i)) claus.set(i, clau);
+  }
+  return Array.from({ length: Math.max(cru.length, vista.length) }, (_, i) =>
+    celaPerReescriure(cru[i] ?? vista[i], vista[i], claus.get(i)),
+  );
+}
+
+/**
+ * Quita del full las filas de unas comandas.
+ *
+ * Se borran enteras, de abajo arriba: borrar una sube las de debajo, no las
+ * de encima. Salvo si son TODAS las que quedan: entonces la de más arriba se
+ * vacía en vez de borrarse. Visto en una copia de la hoja de verdad: borrar
+ * todas las filas de una tabla la deja en solo los títulos, y lo que se
+ * escribe después cae debajo, FUERA de la tabla —sin los desplegables de
+ * Estat y Prioritat ni los colores—. Pasaba al mover todas las comandas de
+ * un mes a otro y luego deshacerlo, o al apuntar una nueva.
+ */
+async function treureFiles(snapshot: SheetSnapshot, gid: number, rowNumbers: number[]): Promise<void> {
+  const fora = [...new Set(rowNumbers)].sort((a, b) => b - a);
+  const ambDades = snapshot.valors
+    .slice(snapshot.filaTitols)
+    .filter((fila) => fila.some((v) => v !== "" && v !== null && v !== undefined)).length;
+  const buidar = fora.length >= ambDades ? fora.pop() : undefined;
+
+  const requests: unknown[] = fora.map((fila) => ({
+    deleteDimension: {
+      range: { sheetId: gid, dimension: "ROWS", startIndex: fila - 1, endIndex: fila },
+    },
+  }));
+  if (buidar !== undefined) {
+    // Solo el valor: el formato y los desplegables se quedan, como en las
+    // filas preparadas de un mes nuevo.
+    requests.push({
+      updateCells: {
+        range: { sheetId: gid, startRowIndex: buidar - 1, endRowIndex: buidar },
+        fields: "userEnteredValue",
+      },
+    });
+  }
+  await sheetsFetch(":batchUpdate", { method: "POST", body: JSON.stringify({ requests }) }, snapshot.origen.sheetId);
 }
 
 /**
@@ -947,37 +1028,21 @@ export async function esborrarComanda(
   if (!order) return null;
 
   const full = snapshot.sheetTab ?? "";
-  // Formateada, como en `moureComandes`: se reescribe igual con USER_ENTERED.
+  // Como en `moureComandes`: lo que es y cómo se ve, para que el Desfer la
+  // deje igual que estaba.
   const llegida = (await sheetsFetch(
     `/values/${encodeURIComponent(range(`A${order.rowNumber}:ZZ${order.rowNumber}`, full))}`,
     undefined,
     origen.sheetId,
   )) as { values?: unknown[][] };
+  const fila = filaPerCopiar(snapshot, order.rowNumber, llegida.values?.[0]);
 
   const gid = await idPestanya(origen.sheetId, full);
   if (gid === null) throw new ErrorAccionable(`No trobo el full ${full} per esborrar-la.`);
-  await sheetsFetch(
-    ":batchUpdate",
-    {
-      method: "POST",
-      body: JSON.stringify({
-        requests: [
-          {
-            deleteDimension: {
-              range: {
-                sheetId: gid,
-                dimension: "ROWS",
-                startIndex: order.rowNumber - 1,
-                endIndex: order.rowNumber,
-              },
-            },
-          },
-        ],
-      }),
-    },
-    origen.sheetId,
-  );
-  return { full, fila: llegida.values?.[0] ?? [] };
+  await treureFiles(snapshot, gid, [order.rowNumber]);
+  // Sin las vacías del final: el Desfer la escribe tal cual.
+  while (fila.length > 0 && fila[fila.length - 1] === "") fila.pop();
+  return { full, fila };
 }
 
 /**

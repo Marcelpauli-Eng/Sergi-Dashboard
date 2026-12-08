@@ -7,6 +7,7 @@ import "server-only";
 import { CABECERA_CLIENTS, clientAFila, TAB_CLIENTS, fullsDe, parseClients } from "../clients.ts";
 import { type ClienteFacturacion } from "../factura.ts";
 import { CABECERA_EMISSOR, type Emissor, TAB_EMISSOR, emissorAFila, filaAEmissor } from "../emissor.ts";
+import { comText } from "../sheet-cells.ts";
 import { range, sheetsFetch } from "./api";
 import { oblidarBosses } from "./bosses";
 import { asegurarTab, docFacturas } from "./document-privat";
@@ -59,7 +60,8 @@ export async function writeClients(clients: ClienteFacturacion[]): Promise<void>
       {
         method: "PUT",
         body: JSON.stringify({
-          values: clients.map((client, i) => [...clientAFila(client), fulls[i]]),
+          // La H, como texto también: es un enlace, no algo que calcular.
+          values: clients.map((client, i) => [...clientAFila(client), comText(fulls[i])]),
         }),
       },
       doc,
