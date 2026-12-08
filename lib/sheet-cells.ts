@@ -154,16 +154,26 @@ export function parseGeoLevel(
  * agujero: `append` cuenta posiciones, y un hueco correría todo lo de la
  * derecha una columna a la izquierda —el teléfono acabaría en la columna del
  * estado de la entrega—.
+ *
+ * Los números van como número, no como texto: la fila se escribe como si se
+ * tecleara, y en una hoja en castellano "41.38506" no es 41,38506 sino
+ * 4.138.506 (el punto es el de los miles). Un número de verdad no se
+ * interpreta y llega igual en cualquier idioma.
  */
 export function filaNovaComanda(
-  valores: Partial<Record<ColumnKey, string>>,
+  valores: Partial<Record<ColumnKey, string | number>>,
   headerMap: Partial<Record<ColumnKey, number>>,
-): string[] {
-  const fila: string[] = [];
+): (string | number)[] {
+  const fila: (string | number)[] = [];
 
-  for (const [columna, valor] of Object.entries(valores) as [ColumnKey, string][]) {
+  for (const [columna, valor] of Object.entries(valores) as [ColumnKey, string | number][]) {
     const i = headerMap[columna];
-    if (i === undefined || valor.trim() === "") continue;
+    if (i === undefined) continue;
+    if (typeof valor === "number") {
+      if (Number.isFinite(valor)) fila[i] = valor;
+      continue;
+    }
+    if (valor.trim() === "") continue;
     fila[i] = valor.trim();
   }
 

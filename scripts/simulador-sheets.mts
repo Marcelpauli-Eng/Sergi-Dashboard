@@ -18,6 +18,11 @@
  *   como número, y "'" delante lo deja en texto. RAW lo guarda tal cual.
  * - [visto] La hoja está en castellano/catalán: "01/12/2026" es 1 de
  *   diciembre, la coma es el decimal y el punto el separador de miles.
+ * - [visto] Con el punto, Google no pide grupos de tres: "41.3850639" se
+ *   guarda como 413850639 y "41.385" como 41385. Si cabe como fecha, fecha:
+ *   "1.5" es el 1 de mayo y "2.1734" febrero de 1734. Con dos cifras detrás
+ *   que no son fecha ("41.38", "2.17") se queda en texto. Un número que se
+ *   manda como número no se interpreta.
  *
  * Formato, desplegables y tablas
  * - [doc] Duplicar una pestaña se lleva valores, formato, desplegables y
@@ -31,9 +36,16 @@
  * - [suposició] Escribir en una columna de tabla un valor que no es de su
  *   tipo (texto en una fecha, algo que no está en el desplegable) no da
  *   error: Google lo guarda y lo marca. Aquí se apunta en `avisos`.
- * - [suposició] Una fila insertada DENTRO de una tabla la alarga; una justo
- *   debajo, no. Fuera de tablas, la fila nueva copia el formato de la de
- *   encima.
+ * - [visto] La fila que inserta `append` con INSERT_ROWS copia el formato
+ *   de la de ENCIMA (debajo de los títulos, ninguno de fecha) y alarga la
+ *   tabla, también si cae justo debajo de su última fila.
+ * - [visto] En esa fila insertada, la fecha de una columna de fecha de la
+ *   tabla NO coge formato sola: se ve 46363. Escrita sobre una fila que ya
+ *   estaba, sí lo coge (d/MM/yyyy).
+ * - [visto] Lo que se ve de una fecha depende del formato de la celda, no
+ *   del tipo de la columna de la tabla.
+ * - [suposició] Una fila insertada con insertDimension justo debajo de una
+ *   tabla no la alarga.
  * - [suposició] Borrar la fila de títulos de una tabla es un error.
  */
 
@@ -140,7 +152,15 @@ function interpretar(v: unknown): { valor: unknown; data?: "DATA" | "DATA_HORA" 
     };
   }
   if (/^-?\d+(,\d+)?$/.test(v)) return { valor: Number(v.replace(",", ".")) };
-  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(v)) return { valor: Number(v.replace(/\./g, "").replace(",", ".")) };
+  // "1.5": día y mes (de este año). "2.1734": mes y año.
+  const dm = v.match(/^(\d{1,2})\.(\d{1,2})$/);
+  if (dm && +dm[1] >= 1 && +dm[1] <= 31 && +dm[2] >= 1 && +dm[2] <= 12) {
+    return { valor: serial(new Date().getFullYear(), +dm[2], +dm[1]), data: "DATA" };
+  }
+  const my = v.match(/^(\d{1,2})\.(\d{4})$/);
+  if (my && +my[1] >= 1 && +my[1] <= 12) return { valor: serial(+my[2], +my[1], 1), data: "DATA" };
+  // El punto, de miles, aunque los grupos no sean de tres.
+  if (/^-?\d+(\.\d{3,})+(,\d+)?$/.test(v)) return { valor: Number(v.replace(/\./g, "").replace(",", ".")) };
   return { valor: v };
 }
 
@@ -285,8 +305,8 @@ export class SimuladorSheets {
   }
 
   /** Mete `n` filas en `on`, empujando lo de debajo. */
-  private insertarFiles(p: Pestanya, on: number, n: number): void {
-    // [suposició] La fila nueva copia formato y desplegables de la de encima.
+  private insertarFiles(p: Pestanya, on: number, n: number, perAppend = false): void {
+    // [visto] La fila nueva copia formato y desplegables de la de encima.
     const formatDalt = on > 0 ? p.formats[on - 1] : undefined;
     const desplDalt = on > 0 ? p.desplegables[on - 1] : undefined;
     p.files.splice(on, 0, ...Array.from({ length: n }, () => [] as unknown[]));
@@ -298,8 +318,9 @@ export class SimuladorSheets {
       if (on <= t.fila) {
         t.fila += n;
         t.fi += n;
-      } else if (on < t.fi) {
-        // [suposició] Dentro de la tabla la alarga; justo debajo, no.
+      } else if (on < t.fi || (perAppend && on === t.fi)) {
+        // Dentro de la tabla la alarga. Justo debajo: [visto] con append sí;
+        // [suposició] con insertDimension no.
         t.fi += n;
       }
     }
@@ -350,7 +371,14 @@ export class SimuladorSheets {
     return { full, colIni, filaIni, colFi, filaFi } as const;
   }
 
-  private escriure(full: Pestanya, fila: number, col: number, valors: unknown[][], mode: string | null) {
+  private escriure(
+    full: Pestanya,
+    fila: number,
+    col: number,
+    valors: unknown[][],
+    mode: string | null,
+    filaInserida = false,
+  ) {
     valors.forEach((filaValors, i) => {
       const f = fila + i;
       const cel = (full.files[f] ??= []);
@@ -359,7 +387,12 @@ export class SimuladorSheets {
         while (cel.length < c) cel.push("");
         const { valor, data } = mode === "USER_ENTERED" ? interpretar(v) : { valor: v, data: undefined };
         cel[c] = valor;
-        if (data && !full.formats[f]?.[c]?.numero) ((full.formats[f] ??= [])[c] = { ...full.formats[f]?.[c], numero: data });
+        // [visto] En una fila recién insertada, la columna de fecha de la tabla
+        // se queda con el formato que haya heredado: no coge uno sola.
+        const dataDeTaula = this.taulaDe(full, f, c)?.columnes[c - (this.taulaDe(full, f, c)?.col ?? 0)]?.tipus === "DATA";
+        if (data && !full.formats[f]?.[c]?.numero && !(filaInserida && dataDeTaula)) {
+          (full.formats[f] ??= [])[c] = { ...full.formats[f]?.[c], numero: data };
+        }
         if (buida(valor)) return;
         const avisa = (motiu: string) =>
           this.avisos.push({ pestanya: full.title, cela: `${indexALletres(c)}${f + 1}`, valor, motiu });
@@ -379,10 +412,11 @@ export class SimuladorSheets {
   /** Cómo se ve una celda (FORMATTED_VALUE), en castellano. */
   private comEsVeu(p: Pestanya, fila: number, col: number, v: unknown): unknown {
     if (typeof v !== "number") return v;
-    const tipus = this.tipus(p, fila, col)?.tipus;
+    // [visto] Por el formato de la celda: el tipo de la columna no basta.
     const numero = p.formats[fila]?.[col]?.numero;
     if (numero === "DATA_HORA") return dataDeSerial(v, true);
-    if (numero === "DATA" || tipus === "DATA") return dataDeSerial(v, v % 1 !== 0);
+    // [visto] "d/MM/yyyy" con hora dentro enseña solo el día.
+    if (numero === "DATA") return dataDeSerial(v, false);
     return String(v).replace(".", ",");
   }
 
@@ -469,8 +503,9 @@ export class SimuladorSheets {
         let on = filaIni;
         const ple = (i: number) => (full.files[i] ?? []).some((v) => !buida(v));
         if (ple(on)) while (ple(on)) on++;
-        if (params.get("insertDataOption") === "INSERT_ROWS") this.insertarFiles(full, on, cos.values.length);
-        this.escriure(full, on, colIni, cos.values, mode);
+        const inserir = params.get("insertDataOption") === "INSERT_ROWS";
+        if (inserir) this.insertarFiles(full, on, cos.values.length, true);
+        this.escriure(full, on, colIni, cos.values, mode, inserir);
         return this.ok({ updates: { updatedRange: `${on + 1}` } });
       }
 

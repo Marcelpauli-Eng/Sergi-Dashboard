@@ -59,6 +59,29 @@ function filaLliure(snapshot: SheetSnapshot): string {
 }
 
 /**
+ * La petición para añadir filas en la primera libre (ver `filaLliure`).
+ *
+ * Se insertan, salvo en un full que aún no tiene ninguna comanda. Visto en
+ * una copia de la hoja de verdad: la fila insertada copia el formato de la
+ * de ENCIMA, y en la columna Data de la tabla la fecha no se formatea sola.
+ * Debajo de otra comanda sale bien; justo debajo de los títulos sale sin
+ * formato y la oficina veía 46363 en vez de 7/12/2026. Y todas las que se
+ * insertaban después, debajo de esa, igual.
+ *
+ * En un mes recién creado debajo de los títulos ya hay filas preparadas, con
+ * su formato y dentro de la tabla: ahí se escribe encima, sin insertar.
+ * Google sigue buscando el hueco libre igual —si la oficina acaba de
+ * escribir en esa fila, va a la siguiente— y si no hubiera filas, las añade.
+ */
+function afegirFiles(snapshot: SheetSnapshot): string {
+  const senseComandes = snapshot.files <= snapshot.filaTitols;
+  return (
+    `/values/${encodeURIComponent(filaLliure(snapshot))}:append` +
+    `?valueInputOption=USER_ENTERED&insertDataOption=${senseComandes ? "OVERWRITE" : "INSERT_ROWS"}`
+  );
+}
+
+/**
  * Lee la hoja entera y la normaliza.
  *
  * Se piden los valores sin formatear y las fechas como número de serie:
@@ -564,8 +587,9 @@ export async function crearComanda(
       address: hereda(dades.address, primera?.address),
       city: hereda(dades.city, primera?.city),
       phone: hereda(dades.phone, primera?.phone),
-      lat: coords?.lat !== null && coords?.lat !== undefined ? String(coords.lat) : "",
-      lng: coords?.lng !== null && coords?.lng !== undefined ? String(coords.lng) : "",
+      // Como número: como texto, Google en castellano lo tomaría por miles.
+      lat: coords?.lat ?? "",
+      lng: coords?.lng ?? "",
       measures: dades.measures ?? "",
       notes: dades.notes ?? "",
       // El día de hoy, como lo escribe la oficina: dd/mm/aaaa.
@@ -585,8 +609,8 @@ export async function crearComanda(
       */
       ...(lloc
         ? {
-            lat: String(lloc.lat),
-            lng: String(lloc.lng),
+            lat: lloc.lat,
+            lng: lloc.lng,
             placeId: lloc.placeId,
             /*
               "precisio", que es la columna: antes ponía `geoLevel`, que no
@@ -614,8 +638,7 @@ export async function crearComanda(
   );
 
   await sheetsFetch(
-    `/values/${encodeURIComponent(filaLliure(snapshot))}:append` +
-      `?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    afegirFiles(snapshot),
     { method: "POST", body: JSON.stringify({ values: [valores] }) },
     origen.sheetId,
   );
@@ -888,8 +911,7 @@ export async function moureComandes(
   }
 
   await sheetsFetch(
-    `/values/${encodeURIComponent(filaLliure(destiSnapshot))}:append` +
-      `?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    afegirFiles(destiSnapshot),
     { method: "POST", body: JSON.stringify({ values: noves }) },
     origen.sheetId,
   );
@@ -968,8 +990,7 @@ export async function restaurarComanda(id: string, full: string, fila: unknown[]
   const origen = await origenDe(id);
   const snapshot = await readSheet(full, origen);
   await sheetsFetch(
-    `/values/${encodeURIComponent(filaLliure(snapshot))}:append` +
-      `?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    afegirFiles(snapshot),
     { method: "POST", body: JSON.stringify({ values: [fila] }) },
     origen.sheetId,
   );
