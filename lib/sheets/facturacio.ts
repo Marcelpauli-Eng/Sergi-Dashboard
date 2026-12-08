@@ -4,8 +4,10 @@
  * `lib/emissor.ts`; aquí solo está el viaje.
  */
 import "server-only";
-import { CABECERA_CLIENTS, clientAFila, TAB_CLIENTS, fullsDe, parseClients } from "../clients.ts";
-import { type ClienteFacturacion } from "../factura.ts";
+import { CABECERA_CLIENTS, COL_FULL, clientAFila, TAB_CLIENTS, filaAClient, fullsDe, parseClients } from "../clients.ts";
+import { type ClienteFacturacion, clauClient } from "../factura.ts";
+import { ErrorAccionable } from "../env";
+import { text } from "../sheet-cells.ts";
 import { CABECERA_EMISSOR, type Emissor, TAB_EMISSOR, emissorAFila, filaAEmissor } from "../emissor.ts";
 import { comText } from "../sheet-cells.ts";
 import { range, sheetsFetch } from "./api";
@@ -72,6 +74,70 @@ export async function writeClients(clients: ClienteFacturacion[]): Promise<void>
     `/values/${encodeURIComponent(range(`A${clients.length + 2}:H`, TAB_CLIENTS))}:clear`,
     { method: "POST", body: "{}" },
     doc,
+  );
+  oblidarBosses();
+}
+
+/** Un cliente de la pestaña con su hoja (columna H) y la fila donde está. */
+export interface FullDeClient {
+  client: ClienteFacturacion;
+  /** La clave con la que se le busca: ver `clauClient`. */
+  clau: string;
+  /** Lo que pone en la H: una URL, un ID o nada. */
+  full: string;
+  /** La fila de la hoja (la 2 es la primera de clientes). */
+  fila: number;
+}
+
+/** Los clientes con su columna H, tal como están ahora en el documento. */
+export async function readFullsClients(): Promise<FullDeClient[]> {
+  const data = (await sheetsFetch(
+    `/values/${encodeURIComponent(range("A2:H", TAB_CLIENTS))}`,
+    undefined,
+    docFacturas(),
+  ).catch((error: unknown) => {
+    if (String(error).includes("respondió 400")) return { values: [] };
+    throw error;
+  })) as { values?: unknown[][] };
+
+  const fulls: FullDeClient[] = [];
+  (data.values ?? []).forEach((fila, i) => {
+    const client = filaAClient(fila);
+    if (client) fulls.push({ client, clau: clauClient(client), full: text(fila[COL_FULL]), fila: i + 2 });
+  });
+  return fulls;
+}
+
+/** Busca un cliente por su clave, sin distinguir mayúsculas. */
+export function trobarClient(fulls: FullDeClient[], clau: string): FullDeClient | null {
+  const buscat = clau.trim().toLowerCase();
+  return fulls.find((f) => f.clau.trim().toLowerCase() === buscat) ?? null;
+}
+
+/**
+ * Escribe la columna H de UN cliente: su hoja, o nada para quitársela.
+ *
+ * Se relee justo antes y se escribe en la fila donde está ahora, no donde
+ * estaba al empezar: mientras se creaba la hoja alguien pudo guardar la
+ * lista desde otro móvil y moverlo. `esperat` es lo que tenía que haber en
+ * la H para seguir: si ha cambiado, otro se ha adelantado y no se pisa.
+ */
+export async function writeFullClient(clau: string, full: string, esperat: string): Promise<void> {
+  const ara = trobarClient(await readFullsClients(), clau);
+  if (!ara) {
+    throw new ErrorAccionable(`El client ${clau} ja no és a la llista: potser l'han esborrat des d'un altre mòbil.`);
+  }
+  if (ara.full !== esperat) {
+    throw new ErrorAccionable(
+      ara.full === ""
+        ? `Al client ${ara.client.nombre} li acaben de treure el full des d'un altre lloc. Torna a obrir la pantalla.`
+        : `El client ${ara.client.nombre} ja té un full (l'han posat ara mateix des d'un altre lloc).`,
+    );
+  }
+  await sheetsFetch(
+    `/values/${encodeURIComponent(range(`H${ara.fila}`, TAB_CLIENTS))}?valueInputOption=USER_ENTERED`,
+    { method: "PUT", body: JSON.stringify({ values: [[comText(full)]] }) },
+    docFacturas(),
   );
   oblidarBosses();
 }

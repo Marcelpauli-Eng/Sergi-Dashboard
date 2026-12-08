@@ -110,6 +110,8 @@ export interface Pestanya {
   /** Opciones del desplegable de cada celda, en paralelo a `files`. */
   desplegables: (string[] | undefined)[][];
   taules: Taula[];
+  /** Columnas de la cuadrícula. Sin poner, las 26 (A-Z) de una pestaña nueva. */
+  columnes?: number;
 }
 
 /**
@@ -125,6 +127,7 @@ export interface Crida {
 }
 
 const API = "https://sheets.googleapis.com/v4/spreadsheets/";
+const DRIVE = "https://www.googleapis.com/drive/v3/files";
 const EPOCA = Date.UTC(1899, 11, 30);
 
 function lletresAIndex(lletres: string): number {
@@ -254,6 +257,37 @@ export class SimuladorSheets {
    * contesta 503.
    */
   fallarSi: ((metode: string, ruta: string) => boolean) | null = null;
+
+  /**
+   * Drive, para crear documentos nuevos y compartirlos. Las respuestas de
+   * error copian las de Google [doc][visto en foros]: la API sin activar da
+   * 403 con "accessNotConfigured" y "SERVICE_DISABLED" y el enlace para
+   * activarla; una cuenta sin espacio, 403 "storageQuotaExceeded".
+   * [suposició] Con `drive.file` la app solo ve lo que ha creado ella:
+   * compartir o borrar otro documento da 404.
+   */
+  drive = {
+    /** Cómo contesta al crear: bien, sin API de Drive, o sin espacio. */
+    fallada: null as null | "desactivada" | "quota" | "abast",
+    /** Correos con los que Google no deja compartir. */
+    correusDolents: new Set<string>(),
+    /** Si se pone, borrar falla (503). */
+    noEsborra: false,
+    /** Si se pone, mandar a la papelera también falla. */
+    noLlenca: false,
+    /** Carpetas que existen (para `parents`). */
+    carpetes: new Set<string>(),
+    /** Lo creado por la app: id → nombre, carpeta y con quién se ha compartido. */
+    fitxers: new Map<string, { nom: string; carpeta: string | null; permisos: { rol: string; correu: string }[] }>(),
+    /** Cuántos se han creado en total, borrados incluidos. */
+    creats: 0,
+  };
+
+  /** Documentos donde la cuenta de servicio solo puede leer, o ni eso. */
+  acces = new Map<string, "lector" | "cap">();
+
+  /** El título de cada documento (el que sale en Drive). */
+  titols = new Map<string, string>();
 
   private nova(title: string, index: number, files: unknown[][] = []): Pestanya {
     return {
@@ -529,6 +563,100 @@ export class SimuladorSheets {
     return this.ok(files.length > 0 ? { range: a1, values: files } : { range: a1 });
   }
 
+  /** Un error de Drive con el formato de Google: `errors[].reason` y, si toca, `details`. */
+  private errorDrive(status: number, motiu: string, missatge: string, details: unknown[] = []): Response {
+    return new Response(
+      JSON.stringify({ error: { code: status, message: missatge, errors: [{ message: missatge, reason: motiu }], details } }),
+      { status, headers: { "Content-Type": "application/json" } },
+    );
+  }
+
+  /** Las tres llamadas de Drive que usa la app: crear, compartir y borrar. */
+  private fetchDrive(href: string, init?: RequestInit): Response {
+    const metode = init?.method ?? "GET";
+    const url = new URL(href);
+    const camí = url.pathname.replace(/^\/drive\/v3\/files\/?/, "");
+    this.crides.push({ metode, ruta: `drive:${camí}${url.search}` });
+    if (this.fallarSi?.(metode, `drive:${camí}`)) return this.error(503, "The service is currently unavailable.");
+    const cos = init?.body ? JSON.parse(String(init.body)) : {};
+
+    if (this.drive.fallada === "desactivada") {
+      const activar = "https://console.developers.google.com/apis/api/drive.googleapis.com/overview?project=123456789";
+      return this.errorDrive(
+        403,
+        "accessNotConfigured",
+        `Google Drive API has not been used in project 123456789 before or it is disabled. Enable it by visiting ${activar} then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.`,
+        [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "SERVICE_DISABLED", domain: "googleapis.com", metadata: { service: "drive.googleapis.com", activationUrl: activar } }],
+      );
+    }
+
+    // Crear
+    if (camí === "" && metode === "POST") {
+      if (this.drive.fallada === "quota") {
+        return this.errorDrive(403, "storageQuotaExceeded", "The user's Drive storage quota has been exceeded.");
+      }
+      if (this.drive.fallada === "abast") {
+        return this.errorDrive(403, "insufficientPermissions", "Request had insufficient authentication scopes.", [
+          { "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" },
+        ]);
+      }
+      if (cos.mimeType !== "application/vnd.google-apps.spreadsheet") {
+        return this.errorDrive(400, "badRequest", "el simulador només crea fulls de càlcul");
+      }
+      const carpeta = cos.parents?.[0] ?? null;
+      if (carpeta && !this.drive.carpetes.has(carpeta)) {
+        return this.errorDrive(404, "notFound", `File not found: ${carpeta}.`);
+      }
+      this.drive.creats++;
+      // Un id con la forma de los de Google: 44 caracteres.
+      const id = `1sim${String(this.drive.creats).padStart(4, "0")}`.padEnd(44, "Xq7_-");
+      // [visto] Uno nuevo trae una pestaña con id 0 y 26 columnas, que se
+      // llama "Hoja 1", "Sheet1"… según el idioma de la cuenta.
+      const p = this.nova("Sheet1", 0);
+      p.sheetId = 0;
+      this.docs.set(id, [p]);
+      this.titols.set(id, cos.name);
+      this.drive.fitxers.set(id, { nom: cos.name, carpeta, permisos: [] });
+      return this.ok({ id });
+    }
+
+    const [id, sub] = camí.split("/");
+    const fitxer = this.drive.fitxers.get(id);
+    if (!fitxer) return this.errorDrive(404, "notFound", `File not found: ${id}.`);
+
+    // Compartir
+    if (sub === "permissions" && metode === "POST") {
+      const correu = String(cos.emailAddress ?? "");
+      if (this.drive.correusDolents.has(correu)) {
+        return this.errorDrive(400, "invalidSharingRequest", `Bad Request. User message: "No es pot compartir amb ${correu}."`);
+      }
+      if (cos.type !== "user" || !["writer", "reader", "commenter"].includes(cos.role)) {
+        return this.errorDrive(400, "invalid", "Invalid permission");
+      }
+      fitxer.permisos.push({ rol: cos.role, correu });
+      return this.ok({ id: `perm-${fitxer.permisos.length}` });
+    }
+
+    // A la papelera: para la app es como borrarlo, que ya no lo ve nadie.
+    if (sub === undefined && metode === "PATCH" && cos.trashed === true) {
+      if (this.drive.noLlenca) return this.error(503, "The service is currently unavailable.");
+      this.drive.fitxers.delete(id);
+      this.docs.delete(id);
+      this.titols.delete(id);
+      return this.ok({ id });
+    }
+
+    // Borrar
+    if (sub === undefined && metode === "DELETE") {
+      if (this.drive.noEsborra) return this.error(503, "The service is currently unavailable.");
+      this.drive.fitxers.delete(id);
+      this.docs.delete(id);
+      this.titols.delete(id);
+      return new Response(null, { status: 204 });
+    }
+    return this.errorDrive(400, "badRequest", `ruta de Drive desconeguda al simulador: ${metode} ${camí}`);
+  }
+
   /** El `fetch` que verá la app. */
   fetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const href = String(url instanceof Request ? url.url : url);
@@ -536,12 +664,17 @@ export class SimuladorSheets {
     if (/^https:\/\/(maps|places|routes)\.googleapis\.com\//.test(href)) {
       return this.ok({ status: "ZERO_RESULTS", results: [], places: [] });
     }
+    if (href.startsWith(DRIVE)) return this.fetchDrive(href, init);
     if (!href.startsWith(API)) throw new Error(`fetch inesperat: ${href}`);
     const metode = init?.method ?? "GET";
     const resta = href.slice(API.length);
     this.crides.push({ metode, ruta: decodeURIComponent(resta) });
     if (this.fallarSi?.(metode, decodeURIComponent(resta))) {
       return this.error(503, "The service is currently unavailable.");
+    }
+    const acces = this.acces.get(resta.split(/[/?:]/)[0]);
+    if (acces === "cap" || (acces === "lector" && metode !== "GET")) {
+      return this.error(403, "The caller does not have permission");
     }
     if (this.quota429 > 0) {
       this.quota429--;
@@ -557,8 +690,14 @@ export class SimuladorSheets {
 
     if (path === "" && metode === "GET") {
       return this.ok({
+        properties: { title: this.titols.get(docId) ?? docId },
         sheets: this.pestanyes(docId).map((p) => ({
-          properties: { sheetId: p.sheetId, title: p.title, index: p.index },
+          properties: {
+            sheetId: p.sheetId,
+            title: p.title,
+            index: p.index,
+            gridProperties: { columnCount: p.columnes ?? 26, frozenRowCount: p.congelades },
+          },
         })),
       });
     }
@@ -622,7 +761,13 @@ export class SimuladorSheets {
   private batchUpdate(docId: string, requests: Peticio[]): Response {
     const copia = structuredClone(this.docs.get(docId) ?? []);
     const resposta = this.aplicar(copia, requests);
-    if (resposta.ok) this.docs.set(docId, copia);
+    if (resposta.ok) {
+      this.docs.set(docId, copia);
+      for (const req of requests) {
+        const titol = req.updateSpreadsheetProperties?.properties?.title;
+        if (typeof titol === "string") this.titols.set(docId, titol);
+      }
+    }
     return resposta;
   }
 
@@ -672,10 +817,36 @@ export class SimuladorSheets {
         if (error) return this.error(400, error);
         replies.push({});
       } else if (req.updateCells) {
-        const { range, fields, rows } = req.updateCells;
+        const { range, fields, rows, start } = req.updateCells;
+        if (rows !== undefined) {
+          // Escribir celdas: solo `stringValue` y la negrita, que es lo que manda la app.
+          const p = perId(start?.sheetId);
+          if (!p) return this.error(400, `No grid with id: ${start?.sheetId}`);
+          const camps = String(fields).split(",").map((x) => x.trim());
+          for (const [i, fila] of (rows as Peticio[]).entries()) {
+            const f = (start.rowIndex ?? 0) + i;
+            for (const [j, cela] of ((fila.values ?? []) as Peticio[]).entries()) {
+              const c = (start.columnIndex ?? 0) + j;
+              if (c >= (p.columnes ?? 26)) {
+                return this.error(400, `Invalid requests[0].updateCells: GridCoordinate.columnIndex[${c}] is after last column in grid[${p.sheetId}]`);
+              }
+              if (camps.includes("userEnteredValue")) {
+                const v = cela.userEnteredValue;
+                const valor = v === undefined ? "" : (v.stringValue ?? v.numberValue ?? v.boolValue ?? "");
+                while (p.files.length <= f) p.files.push([]);
+                p.files[f][c] = valor;
+              }
+              if (camps.includes("userEnteredFormat.textFormat.bold")) {
+                const fmt = (p.formats[f] ??= []);
+                fmt[c] = { ...fmt[c], negreta: Boolean(cela.userEnteredFormat?.textFormat?.bold) };
+              }
+            }
+          }
+          replies.push({});
+          continue;
+        }
         const p = perId(range.sheetId);
         if (!p) return this.error(400, `No grid with id: ${range.sheetId}`);
-        if (rows !== undefined) return this.error(400, "el simulador només buida amb updateCells");
         const camps = String(fields).split(",").map((s) => s.trim());
         const tot = camps.includes("*");
         const f0 = range.startRowIndex ?? 0;
@@ -701,7 +872,23 @@ export class SimuladorSheets {
         const { properties } = req.updateSheetProperties;
         const p = perId(properties.sheetId);
         if (!p) return this.error(400, `No grid with id: ${properties.sheetId}`);
+        const camps = String(req.updateSheetProperties.fields ?? "").split(",").map((x) => x.trim());
+        if (camps.includes("title") && properties.title !== undefined && properties.title !== p.title) {
+          if (existeix(properties.title)) {
+            return this.error(400, `Invalid requests[0].updateSheetProperties: A sheet with the name "${properties.title}" already exists. Please enter another name.`);
+          }
+          p.title = properties.title;
+        }
         if (properties.gridProperties?.frozenRowCount !== undefined) p.congelades = properties.gridProperties.frozenRowCount;
+        replies.push({});
+      } else if (req.appendDimension) {
+        const { sheetId, dimension, length } = req.appendDimension;
+        const p = perId(sheetId);
+        if (!p) return this.error(400, `No grid with id: ${sheetId}`);
+        if (dimension === "COLUMNS") p.columnes = (p.columnes ?? 26) + length;
+        replies.push({});
+      } else if (req.updateSpreadsheetProperties) {
+        // El título del documento: lo guarda `batchUpdate` si todo va bien.
         replies.push({});
       } else {
         return this.error(400, `petició desconeguda al simulador: ${Object.keys(req).join(",")}`);
