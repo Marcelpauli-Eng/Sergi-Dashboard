@@ -36,12 +36,43 @@ function carregar() {
   const dades = JSON.parse(fs.readFileSync(ESTAT!, "utf8"));
   sim.docs = new Map(dades.docs);
   sim.avisos = dades.avisos ?? [];
+  // Drive (los fulls que crea la app) y cómo tiene que fallar: lo pueden
+  // tocar las pruebas en el archivo, como las hojas.
+  const d = dades.drive ?? {};
+  sim.drive.fallada = d.fallada ?? null;
+  sim.drive.correusDolents = new Set(d.correusDolents ?? []);
+  sim.drive.noEsborra = d.noEsborra ?? false;
+  sim.drive.noLlenca = d.noLlenca ?? false;
+  sim.drive.carpetes = new Set(d.carpetes ?? []);
+  sim.drive.fitxers = new Map(d.fitxers ?? []);
+  sim.drive.creats = d.creats ?? 0;
+  sim.acces = new Map(dades.acces ?? []);
+  sim.titols = new Map(dades.titols ?? []);
   sim.restaurarId(dades.seguentId ?? 5000);
   llegit = mtime;
 }
 
 function desar() {
-  fs.writeFileSync(ESTAT!, JSON.stringify({ docs: [...sim.docs], avisos: sim.avisos, seguentId: sim.idActual() }));
+  const drive = {
+    fallada: sim.drive.fallada,
+    correusDolents: [...sim.drive.correusDolents],
+    noEsborra: sim.drive.noEsborra,
+    noLlenca: sim.drive.noLlenca,
+    carpetes: [...sim.drive.carpetes],
+    fitxers: [...sim.drive.fitxers],
+    creats: sim.drive.creats,
+  };
+  fs.writeFileSync(
+    ESTAT!,
+    JSON.stringify({
+      docs: [...sim.docs],
+      avisos: sim.avisos,
+      seguentId: sim.idActual(),
+      drive,
+      acces: [...sim.acces],
+      titols: [...sim.titols],
+    }),
+  );
   llegit = fs.statSync(ESTAT!).mtimeMs;
 }
 
@@ -139,7 +170,7 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
   }
-  if (/^https:\/\/(maps|places|sheets)\.googleapis\.com\//.test(href)) {
+  if (/^https:\/\/((maps|places|sheets)\.googleapis\.com\/|www\.googleapis\.com\/drive\/)/.test(href)) {
     // E2E_LENT="NOV 26": las lecturas de ese full tardan E2E_LENT_MS (3 s),
     // para provocar que la respuesta de un mes llegue después que la de otro.
     const lent = process.env.E2E_LENT;

@@ -18,6 +18,11 @@
  *   como número, y "'" delante lo deja en texto. RAW lo guarda tal cual.
  * - [visto] La hoja está en castellano/catalán: "01/12/2026" es 1 de
  *   diciembre, la coma es el decimal y el punto el separador de miles.
+ * - [visto] Con el punto, Google no pide grupos de tres: "41.3850639" se
+ *   guarda como 413850639 y "41.385" como 41385. Si cabe como fecha, fecha:
+ *   "1.5" es el 1 de mayo y "2.1734" febrero de 1734. Con dos cifras detrás
+ *   que no son fecha ("41.38", "2.17") se queda en texto. Un número que se
+ *   manda como número no se interpreta.
  *
  * Formato, desplegables y tablas
  * - [doc] Duplicar una pestaña se lleva valores, formato, desplegables y
@@ -31,9 +36,21 @@
  * - [suposició] Escribir en una columna de tabla un valor que no es de su
  *   tipo (texto en una fecha, algo que no está en el desplegable) no da
  *   error: Google lo guarda y lo marca. Aquí se apunta en `avisos`.
- * - [suposició] Una fila insertada DENTRO de una tabla la alarga; una justo
- *   debajo, no. Fuera de tablas, la fila nueva copia el formato de la de
- *   encima.
+ * - [visto] La fila que inserta `append` con INSERT_ROWS copia el formato
+ *   de la de ENCIMA (debajo de los títulos, ninguno de fecha) y alarga la
+ *   tabla, también si cae justo debajo de su última fila.
+ * - [visto] En esa fila insertada, la fecha de una columna de fecha de la
+ *   tabla NO coge formato sola: se ve 46363. Escrita sobre una fila que ya
+ *   estaba, sí lo coge (d/MM/yyyy).
+ * - [visto] Lo que se ve de una fecha depende del formato de la celda, no
+ *   del tipo de la columna de la tabla.
+ * - [suposició] Una fila insertada con insertDimension justo debajo de una
+ *   tabla no la alarga.
+ * - [visto] Borrar TODAS las filas de datos de una tabla no da error: se
+ *   queda en solo los títulos. Escribir después justo debajo, sin insertar,
+ *   no la alarga: la fila queda fuera, sin desplegables.
+ * - [visto] Lo que convierte USER_ENTERED, con los códigos raros que
+ *   aparecen en las hojas: ver `interpretar`.
  * - [suposició] Borrar la fila de títulos de una tabla es un error.
  */
 
@@ -41,9 +58,24 @@ export interface Format {
   /** Color de fondo, "#rrggbb". */
   fons?: string;
   negreta?: boolean;
-  /** Formato de número de fecha, si lo tiene. */
-  numero?: "DATA" | "DATA_HORA";
+  /** Formato de número (fecha, miles, €…), si lo tiene. */
+  numero?: FormatNumero;
 }
+
+/**
+ * Cómo se ve un número. Los de fecha ("DATA", "DATA_HORA") los pone la
+ * plantilla o la propia escritura; el resto, solo la escritura: es lo que
+ * Google deduce de lo que se teclea ("3€" se ve con €, "1.5" como "1.5").
+ */
+export type FormatNumero =
+  | "DATA"
+  | "DATA_HORA"
+  | `DIA_MES${"/" | "-" | "."}`
+  | "ISO"
+  | "MILERS"
+  | "PERCENT"
+  | "EUR"
+  | "HORA";
 
 export type TipusColumna = "TEXT" | "DATA" | "NUMERO" | "DESPLEGABLE";
 
@@ -78,6 +110,8 @@ export interface Pestanya {
   /** Opciones del desplegable de cada celda, en paralelo a `files`. */
   desplegables: (string[] | undefined)[][];
   taules: Taula[];
+  /** Columnas de la cuadrícula. Sin poner, las 26 (A-Z) de una pestaña nueva. */
+  columnes?: number;
 }
 
 /**
@@ -93,6 +127,7 @@ export interface Crida {
 }
 
 const API = "https://sheets.googleapis.com/v4/spreadsheets/";
+const DRIVE = "https://www.googleapis.com/drive/v3/files";
 const EPOCA = Date.UTC(1899, 11, 30);
 
 function lletresAIndex(lletres: string): number {
@@ -124,23 +159,88 @@ function dataDeSerial(n: number, ambHora: boolean): string {
   return `${dia} ${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`;
 }
 
-/** Lo que haría Google con un texto tecleado, en una hoja en castellano. */
-function interpretar(v: unknown): { valor: unknown; data?: "DATA" | "DATA_HORA" } {
+/** Los errores de Google, que se leen como su texto. */
+const ERRORS = ["#ERROR!", "#N/A", "#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#NUM!", "#NULL!"];
+
+/** Una fórmula: solo se sabe calcular la aritmética; lo demás es un error. */
+function formula(expr: string): unknown {
+  if (!/^[\d\s+\-*/().,]+$/.test(expr)) return "#ERROR!";
+  try {
+    const n = Function(`"use strict"; return (${expr.replace(/,/g, ".")});`)() as unknown;
+    return typeof n === "number" && Number.isFinite(n) ? n : "#ERROR!";
+  } catch {
+    return "#ERROR!";
+  }
+}
+
+const esDia = (d: number, m: number) => d >= 1 && d <= 31 && m >= 1 && m <= 12;
+
+/**
+ * Lo que haría Google con un texto tecleado, en una hoja en castellano.
+ *
+ * [visto] Todo esto, en una copia de la hoja de verdad (DIC 26 de
+ * Bricomuebles, a USER_ENTERED, leído con y sin formato):
+ *
+ *   "00123" → 123             "0034690141713" → 34690141713
+ *   "12,5" → 12,5             "1308.008928" → 1.308.008.928
+ *   "1/2", "1-2", "1.5" → fecha de este año, vista igual que se escribió
+ *   "2026-12-09" → fecha, vista "2026-12-09"
+ *   "=1+1" → 2 (fórmula)      "=)" → #ERROR!
+ *   "+34690141713" → 34690141713 (fórmula)
+ *   "+34 600 000 000", "+ info al 600" → #ERROR!
+ *   "-5" → -5   pero "- portar carretó", "-fràgil", "--" → texto
+ *   "(1)" → -1  "1e5" → 100000  "50%" → 0,5  "3€" → 3 (vista "3€")
+ *   "1:30" → 0,0625 (vista "1:30")  "TRUE" → verdadero  "VERDADERO" → texto
+ *   "#N/A" → el error #N/A
+ *   "12345678901234567890" → texto (demasiadas cifras)
+ *   "12/13", "C26-01/2", "1/2 palet", "A;B", "C1, C2" → texto
+ *   "'00123" → "00123" y "''doble" → "'doble": el apóstrofo no se guarda.
+ */
+function interpretar(v: unknown): { valor: unknown; format?: FormatNumero } {
   if (typeof v !== "string") return { valor: v };
   if (v.startsWith("'")) return { valor: v.slice(1) };
+  if (v.startsWith("=")) return { valor: formula(v.slice(1)) };
+  if (v.startsWith("+")) return { valor: /^\+\d+(,\d+)?$/.test(v) ? Number(v.slice(1).replace(",", ".")) : "#ERROR!" };
+  if (ERRORS.includes(v)) return { valor: v };
+  if (/^(true|false)$/i.test(v)) return { valor: v.toLowerCase() === "true" };
+
   const iso = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (iso) return { valor: serial(+iso[1], +iso[2], +iso[3]), data: "DATA" };
+  if (iso) return { valor: serial(+iso[1], +iso[2], +iso[3]), format: "ISO" };
   const es = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?:\s+(\d{1,2}):(\d{2}))?$/);
   if (es) {
     const any = es[3].length === 2 ? 2000 + Number(es[3]) : Number(es[3]);
     const ambHora = es[4] !== undefined;
     return {
       valor: serial(any, +es[2], +es[1], ambHora ? +es[4] : 0, ambHora ? +es[5] : 0),
-      data: ambHora ? "DATA_HORA" : "DATA",
+      format: ambHora ? "DATA_HORA" : "DATA",
     };
   }
+  // Demasiadas cifras para un número: se queda en texto.
+  if (/^-?\d{16,}$/.test(v)) return { valor: v };
   if (/^-?\d+(,\d+)?$/.test(v)) return { valor: Number(v.replace(",", ".")) };
-  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(v)) return { valor: Number(v.replace(/\./g, "").replace(",", ".")) };
+  const neg = v.match(/^\((\d+(?:,\d+)?)\)$/);
+  if (neg) return { valor: -Number(neg[1].replace(",", ".")) };
+  if (/^\d+(,\d+)?[eE][+-]?\d+$/.test(v)) return { valor: Number(v.replace(",", ".")) };
+  const pct = v.match(/^(-?\d+(?:,\d+)?)%$/);
+  if (pct) return { valor: Number(pct[1].replace(",", ".")) / 100, format: "PERCENT" };
+  const eur = v.match(/^(-?\d+(?:,\d+)?)\s?€$/);
+  if (eur) return { valor: Number(eur[1].replace(",", ".")), format: "EUR" };
+  const hora = v.match(/^(\d{1,2}):(\d{2})$/);
+  if (hora && +hora[1] < 24 && +hora[2] < 60) return { valor: (+hora[1] * 60 + +hora[2]) / 1440, format: "HORA" };
+  // "1/2", "1-2", "1.5": día y mes de este año. "2.1734": mes y año.
+  const dm = v.match(/^(\d{1,2})([/.-])(\d{1,2})$/);
+  if (dm && esDia(+dm[1], +dm[3])) {
+    return {
+      valor: serial(new Date().getFullYear(), +dm[3], +dm[1]),
+      format: `DIA_MES${dm[2] as "/" | "-" | "."}`,
+    };
+  }
+  const my = v.match(/^(\d{1,2})\.(\d{4})$/);
+  if (my && +my[1] >= 1 && +my[1] <= 12) return { valor: serial(+my[2], +my[1], 1), format: "DATA" };
+  // El punto, de miles, aunque los grupos no sean de tres.
+  if (/^-?\d+(\.\d{3,})+(,\d+)?$/.test(v)) {
+    return { valor: Number(v.replace(/\./g, "").replace(",", ".")), format: "MILERS" };
+  }
   return { valor: v };
 }
 
@@ -157,6 +257,37 @@ export class SimuladorSheets {
    * contesta 503.
    */
   fallarSi: ((metode: string, ruta: string) => boolean) | null = null;
+
+  /**
+   * Drive, para crear documentos nuevos y compartirlos. Las respuestas de
+   * error copian las de Google [doc][visto en foros]: la API sin activar da
+   * 403 con "accessNotConfigured" y "SERVICE_DISABLED" y el enlace para
+   * activarla; una cuenta sin espacio, 403 "storageQuotaExceeded".
+   * [suposició] Con `drive.file` la app solo ve lo que ha creado ella:
+   * compartir o borrar otro documento da 404.
+   */
+  drive = {
+    /** Cómo contesta al crear: bien, sin API de Drive, o sin espacio. */
+    fallada: null as null | "desactivada" | "quota" | "abast",
+    /** Correos con los que Google no deja compartir. */
+    correusDolents: new Set<string>(),
+    /** Si se pone, borrar falla (503). */
+    noEsborra: false,
+    /** Si se pone, mandar a la papelera también falla. */
+    noLlenca: false,
+    /** Carpetas que existen (para `parents`). */
+    carpetes: new Set<string>(),
+    /** Lo creado por la app: id → nombre, carpeta y con quién se ha compartido. */
+    fitxers: new Map<string, { nom: string; carpeta: string | null; permisos: { rol: string; correu: string }[] }>(),
+    /** Cuántos se han creado en total, borrados incluidos. */
+    creats: 0,
+  };
+
+  /** Documentos donde la cuenta de servicio solo puede leer, o ni eso. */
+  acces = new Map<string, "lector" | "cap">();
+
+  /** El título de cada documento (el que sale en Drive). */
+  titols = new Map<string, string>();
 
   private nova(title: string, index: number, files: unknown[][] = []): Pestanya {
     return {
@@ -280,13 +411,15 @@ export class SimuladorSheets {
     if (t) return t.columnes[col - t.col];
     const opcions = p.desplegables[fila]?.[col];
     if (opcions) return { tipus: "DESPLEGABLE", opcions };
-    if (p.formats[fila]?.[col]?.numero) return { tipus: "DATA" };
+    // Solo un formato de fecha: el de miles o el de € no esperan nada.
+    const numero = p.formats[fila]?.[col]?.numero;
+    if (numero === "DATA" || numero === "DATA_HORA") return { tipus: "DATA" };
     return null;
   }
 
   /** Mete `n` filas en `on`, empujando lo de debajo. */
-  private insertarFiles(p: Pestanya, on: number, n: number): void {
-    // [suposició] La fila nueva copia formato y desplegables de la de encima.
+  private insertarFiles(p: Pestanya, on: number, n: number, perAppend = false): void {
+    // [visto] La fila nueva copia formato y desplegables de la de encima.
     const formatDalt = on > 0 ? p.formats[on - 1] : undefined;
     const desplDalt = on > 0 ? p.desplegables[on - 1] : undefined;
     p.files.splice(on, 0, ...Array.from({ length: n }, () => [] as unknown[]));
@@ -298,8 +431,9 @@ export class SimuladorSheets {
       if (on <= t.fila) {
         t.fila += n;
         t.fi += n;
-      } else if (on < t.fi) {
-        // [suposició] Dentro de la tabla la alarga; justo debajo, no.
+      } else if (on < t.fi || (perAppend && on === t.fi)) {
+        // Dentro de la tabla la alarga. Justo debajo: [visto] con append sí;
+        // [suposició] con insertDimension no.
         t.fi += n;
       }
     }
@@ -350,16 +484,29 @@ export class SimuladorSheets {
     return { full, colIni, filaIni, colFi, filaFi } as const;
   }
 
-  private escriure(full: Pestanya, fila: number, col: number, valors: unknown[][], mode: string | null) {
+  private escriure(
+    full: Pestanya,
+    fila: number,
+    col: number,
+    valors: unknown[][],
+    mode: string | null,
+    filaInserida = false,
+  ) {
     valors.forEach((filaValors, i) => {
       const f = fila + i;
       const cel = (full.files[f] ??= []);
       filaValors.forEach((v, j) => {
         const c = col + j;
         while (cel.length < c) cel.push("");
-        const { valor, data } = mode === "USER_ENTERED" ? interpretar(v) : { valor: v, data: undefined };
+        const { valor, format } = mode === "USER_ENTERED" ? interpretar(v) : { valor: v, format: undefined };
         cel[c] = valor;
-        if (data && !full.formats[f]?.[c]?.numero) ((full.formats[f] ??= [])[c] = { ...full.formats[f]?.[c], numero: data });
+        // [visto] En una fila recién insertada, la columna de fecha de la tabla
+        // se queda con el formato que haya heredado: no coge uno sola.
+        const dataDeTaula = this.taulaDe(full, f, c)?.columnes[c - (this.taulaDe(full, f, c)?.col ?? 0)]?.tipus === "DATA";
+        const esData = format === "DATA" || format === "DATA_HORA" || format === "ISO" || format?.startsWith("DIA_MES");
+        if (format && !full.formats[f]?.[c]?.numero && !(filaInserida && dataDeTaula && esData)) {
+          (full.formats[f] ??= [])[c] = { ...full.formats[f]?.[c], numero: format };
+        }
         if (buida(valor)) return;
         const avisa = (motiu: string) =>
           this.avisos.push({ pestanya: full.title, cela: `${indexALletres(c)}${f + 1}`, valor, motiu });
@@ -378,12 +525,28 @@ export class SimuladorSheets {
 
   /** Cómo se ve una celda (FORMATTED_VALUE), en castellano. */
   private comEsVeu(p: Pestanya, fila: number, col: number, v: unknown): unknown {
+    if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
     if (typeof v !== "number") return v;
-    const tipus = this.tipus(p, fila, col)?.tipus;
+    // [visto] Por el formato de la celda: el tipo de la columna no basta.
     const numero = p.formats[fila]?.[col]?.numero;
     if (numero === "DATA_HORA") return dataDeSerial(v, true);
-    if (numero === "DATA" || tipus === "DATA") return dataDeSerial(v, v % 1 !== 0);
-    return String(v).replace(".", ",");
+    // [visto] "d/MM/yyyy" con hora dentro enseña solo el día.
+    if (numero === "DATA") return dataDeSerial(v, false);
+    const d = new Date(EPOCA + Math.floor(v) * 86_400_000);
+    if (numero === "ISO") return d.toISOString().slice(0, 10);
+    if (numero?.startsWith("DIA_MES")) return `${d.getUTCDate()}${numero.slice(7)}${d.getUTCMonth() + 1}`;
+    if (numero === "HORA") {
+      const min = Math.round((v - Math.floor(v)) * 1440);
+      return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`;
+    }
+    const coma = (n: number) => String(n).replace(".", ",");
+    if (numero === "PERCENT") return `${coma(Math.round(v * 10000) / 100)}%`;
+    if (numero === "EUR") return `${coma(v)}€`;
+    if (numero === "MILERS") {
+      const [ent, dec] = String(Math.abs(v)).split(".");
+      return `${v < 0 ? "-" : ""}${ent.replace(/\B(?=(\d{3})+(?!\d))/g, ".")}${dec ? `,${dec}` : ""}`;
+    }
+    return coma(v);
   }
 
   private llegir(docId: string, a1: string, unformatted: boolean): Response {
@@ -400,6 +563,100 @@ export class SimuladorSheets {
     return this.ok(files.length > 0 ? { range: a1, values: files } : { range: a1 });
   }
 
+  /** Un error de Drive con el formato de Google: `errors[].reason` y, si toca, `details`. */
+  private errorDrive(status: number, motiu: string, missatge: string, details: unknown[] = []): Response {
+    return new Response(
+      JSON.stringify({ error: { code: status, message: missatge, errors: [{ message: missatge, reason: motiu }], details } }),
+      { status, headers: { "Content-Type": "application/json" } },
+    );
+  }
+
+  /** Las tres llamadas de Drive que usa la app: crear, compartir y borrar. */
+  private fetchDrive(href: string, init?: RequestInit): Response {
+    const metode = init?.method ?? "GET";
+    const url = new URL(href);
+    const camí = url.pathname.replace(/^\/drive\/v3\/files\/?/, "");
+    this.crides.push({ metode, ruta: `drive:${camí}${url.search}` });
+    if (this.fallarSi?.(metode, `drive:${camí}`)) return this.error(503, "The service is currently unavailable.");
+    const cos = init?.body ? JSON.parse(String(init.body)) : {};
+
+    if (this.drive.fallada === "desactivada") {
+      const activar = "https://console.developers.google.com/apis/api/drive.googleapis.com/overview?project=123456789";
+      return this.errorDrive(
+        403,
+        "accessNotConfigured",
+        `Google Drive API has not been used in project 123456789 before or it is disabled. Enable it by visiting ${activar} then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.`,
+        [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "SERVICE_DISABLED", domain: "googleapis.com", metadata: { service: "drive.googleapis.com", activationUrl: activar } }],
+      );
+    }
+
+    // Crear
+    if (camí === "" && metode === "POST") {
+      if (this.drive.fallada === "quota") {
+        return this.errorDrive(403, "storageQuotaExceeded", "The user's Drive storage quota has been exceeded.");
+      }
+      if (this.drive.fallada === "abast") {
+        return this.errorDrive(403, "insufficientPermissions", "Request had insufficient authentication scopes.", [
+          { "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" },
+        ]);
+      }
+      if (cos.mimeType !== "application/vnd.google-apps.spreadsheet") {
+        return this.errorDrive(400, "badRequest", "el simulador només crea fulls de càlcul");
+      }
+      const carpeta = cos.parents?.[0] ?? null;
+      if (carpeta && !this.drive.carpetes.has(carpeta)) {
+        return this.errorDrive(404, "notFound", `File not found: ${carpeta}.`);
+      }
+      this.drive.creats++;
+      // Un id con la forma de los de Google: 44 caracteres.
+      const id = `1sim${String(this.drive.creats).padStart(4, "0")}`.padEnd(44, "Xq7_-");
+      // [visto] Uno nuevo trae una pestaña con id 0 y 26 columnas, que se
+      // llama "Hoja 1", "Sheet1"… según el idioma de la cuenta.
+      const p = this.nova("Sheet1", 0);
+      p.sheetId = 0;
+      this.docs.set(id, [p]);
+      this.titols.set(id, cos.name);
+      this.drive.fitxers.set(id, { nom: cos.name, carpeta, permisos: [] });
+      return this.ok({ id });
+    }
+
+    const [id, sub] = camí.split("/");
+    const fitxer = this.drive.fitxers.get(id);
+    if (!fitxer) return this.errorDrive(404, "notFound", `File not found: ${id}.`);
+
+    // Compartir
+    if (sub === "permissions" && metode === "POST") {
+      const correu = String(cos.emailAddress ?? "");
+      if (this.drive.correusDolents.has(correu)) {
+        return this.errorDrive(400, "invalidSharingRequest", `Bad Request. User message: "No es pot compartir amb ${correu}."`);
+      }
+      if (cos.type !== "user" || !["writer", "reader", "commenter"].includes(cos.role)) {
+        return this.errorDrive(400, "invalid", "Invalid permission");
+      }
+      fitxer.permisos.push({ rol: cos.role, correu });
+      return this.ok({ id: `perm-${fitxer.permisos.length}` });
+    }
+
+    // A la papelera: para la app es como borrarlo, que ya no lo ve nadie.
+    if (sub === undefined && metode === "PATCH" && cos.trashed === true) {
+      if (this.drive.noLlenca) return this.error(503, "The service is currently unavailable.");
+      this.drive.fitxers.delete(id);
+      this.docs.delete(id);
+      this.titols.delete(id);
+      return this.ok({ id });
+    }
+
+    // Borrar
+    if (sub === undefined && metode === "DELETE") {
+      if (this.drive.noEsborra) return this.error(503, "The service is currently unavailable.");
+      this.drive.fitxers.delete(id);
+      this.docs.delete(id);
+      this.titols.delete(id);
+      return new Response(null, { status: 204 });
+    }
+    return this.errorDrive(400, "badRequest", `ruta de Drive desconeguda al simulador: ${metode} ${camí}`);
+  }
+
   /** El `fetch` que verá la app. */
   fetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const href = String(url instanceof Request ? url.url : url);
@@ -407,12 +664,17 @@ export class SimuladorSheets {
     if (/^https:\/\/(maps|places|routes)\.googleapis\.com\//.test(href)) {
       return this.ok({ status: "ZERO_RESULTS", results: [], places: [] });
     }
+    if (href.startsWith(DRIVE)) return this.fetchDrive(href, init);
     if (!href.startsWith(API)) throw new Error(`fetch inesperat: ${href}`);
     const metode = init?.method ?? "GET";
     const resta = href.slice(API.length);
     this.crides.push({ metode, ruta: decodeURIComponent(resta) });
     if (this.fallarSi?.(metode, decodeURIComponent(resta))) {
       return this.error(503, "The service is currently unavailable.");
+    }
+    const acces = this.acces.get(resta.split(/[/?:]/)[0]);
+    if (acces === "cap" || (acces === "lector" && metode !== "GET")) {
+      return this.error(403, "The caller does not have permission");
     }
     if (this.quota429 > 0) {
       this.quota429--;
@@ -428,8 +690,14 @@ export class SimuladorSheets {
 
     if (path === "" && metode === "GET") {
       return this.ok({
+        properties: { title: this.titols.get(docId) ?? docId },
         sheets: this.pestanyes(docId).map((p) => ({
-          properties: { sheetId: p.sheetId, title: p.title, index: p.index },
+          properties: {
+            sheetId: p.sheetId,
+            title: p.title,
+            index: p.index,
+            gridProperties: { columnCount: p.columnes ?? 26, frozenRowCount: p.congelades },
+          },
         })),
       });
     }
@@ -469,8 +737,9 @@ export class SimuladorSheets {
         let on = filaIni;
         const ple = (i: number) => (full.files[i] ?? []).some((v) => !buida(v));
         if (ple(on)) while (ple(on)) on++;
-        if (params.get("insertDataOption") === "INSERT_ROWS") this.insertarFiles(full, on, cos.values.length);
-        this.escriure(full, on, colIni, cos.values, mode);
+        const inserir = params.get("insertDataOption") === "INSERT_ROWS";
+        if (inserir) this.insertarFiles(full, on, cos.values.length, true);
+        this.escriure(full, on, colIni, cos.values, mode, inserir);
         return this.ok({ updates: { updatedRange: `${on + 1}` } });
       }
 
@@ -492,7 +761,13 @@ export class SimuladorSheets {
   private batchUpdate(docId: string, requests: Peticio[]): Response {
     const copia = structuredClone(this.docs.get(docId) ?? []);
     const resposta = this.aplicar(copia, requests);
-    if (resposta.ok) this.docs.set(docId, copia);
+    if (resposta.ok) {
+      this.docs.set(docId, copia);
+      for (const req of requests) {
+        const titol = req.updateSpreadsheetProperties?.properties?.title;
+        if (typeof titol === "string") this.titols.set(docId, titol);
+      }
+    }
     return resposta;
   }
 
@@ -542,10 +817,36 @@ export class SimuladorSheets {
         if (error) return this.error(400, error);
         replies.push({});
       } else if (req.updateCells) {
-        const { range, fields, rows } = req.updateCells;
+        const { range, fields, rows, start } = req.updateCells;
+        if (rows !== undefined) {
+          // Escribir celdas: solo `stringValue` y la negrita, que es lo que manda la app.
+          const p = perId(start?.sheetId);
+          if (!p) return this.error(400, `No grid with id: ${start?.sheetId}`);
+          const camps = String(fields).split(",").map((x) => x.trim());
+          for (const [i, fila] of (rows as Peticio[]).entries()) {
+            const f = (start.rowIndex ?? 0) + i;
+            for (const [j, cela] of ((fila.values ?? []) as Peticio[]).entries()) {
+              const c = (start.columnIndex ?? 0) + j;
+              if (c >= (p.columnes ?? 26)) {
+                return this.error(400, `Invalid requests[0].updateCells: GridCoordinate.columnIndex[${c}] is after last column in grid[${p.sheetId}]`);
+              }
+              if (camps.includes("userEnteredValue")) {
+                const v = cela.userEnteredValue;
+                const valor = v === undefined ? "" : (v.stringValue ?? v.numberValue ?? v.boolValue ?? "");
+                while (p.files.length <= f) p.files.push([]);
+                p.files[f][c] = valor;
+              }
+              if (camps.includes("userEnteredFormat.textFormat.bold")) {
+                const fmt = (p.formats[f] ??= []);
+                fmt[c] = { ...fmt[c], negreta: Boolean(cela.userEnteredFormat?.textFormat?.bold) };
+              }
+            }
+          }
+          replies.push({});
+          continue;
+        }
         const p = perId(range.sheetId);
         if (!p) return this.error(400, `No grid with id: ${range.sheetId}`);
-        if (rows !== undefined) return this.error(400, "el simulador només buida amb updateCells");
         const camps = String(fields).split(",").map((s) => s.trim());
         const tot = camps.includes("*");
         const f0 = range.startRowIndex ?? 0;
@@ -571,7 +872,23 @@ export class SimuladorSheets {
         const { properties } = req.updateSheetProperties;
         const p = perId(properties.sheetId);
         if (!p) return this.error(400, `No grid with id: ${properties.sheetId}`);
+        const camps = String(req.updateSheetProperties.fields ?? "").split(",").map((x) => x.trim());
+        if (camps.includes("title") && properties.title !== undefined && properties.title !== p.title) {
+          if (existeix(properties.title)) {
+            return this.error(400, `Invalid requests[0].updateSheetProperties: A sheet with the name "${properties.title}" already exists. Please enter another name.`);
+          }
+          p.title = properties.title;
+        }
         if (properties.gridProperties?.frozenRowCount !== undefined) p.congelades = properties.gridProperties.frozenRowCount;
+        replies.push({});
+      } else if (req.appendDimension) {
+        const { sheetId, dimension, length } = req.appendDimension;
+        const p = perId(sheetId);
+        if (!p) return this.error(400, `No grid with id: ${sheetId}`);
+        if (dimension === "COLUMNS") p.columnes = (p.columnes ?? 26) + length;
+        replies.push({});
+      } else if (req.updateSpreadsheetProperties) {
+        // El título del documento: lo guarda `batchUpdate` si todo va bien.
         replies.push({});
       } else {
         return this.error(400, `petició desconeguda al simulador: ${Object.keys(req).join(",")}`);

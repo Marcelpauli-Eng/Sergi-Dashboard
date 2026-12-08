@@ -182,6 +182,25 @@ export function construirComandes(rows: unknown[][]): {
     }
 
     /*
+      Un punto que no es un punto, tampoco.
+
+      La hoja está en castellano: el punto es el separador de miles. Si
+      alguna vez llega "41.3850639" como texto, Google guarda 413.850.639; y
+      "2.1734" lo guarda como fecha (febrero de 1734). Visto en una copia de
+      la hoja de verdad. Con eso la parada caería fuera del mapa y ordenaría
+      mal toda la ruta: se tira, y se vuelve a buscar por la dirección, que
+      luego se guarda bien.
+    */
+    if (
+      fila.lat !== null &&
+      fila.lng !== null &&
+      (Math.abs(fila.lat) > 90 || Math.abs(fila.lng) > 180)
+    ) {
+      fila.lat = null;
+      fila.lng = null;
+    }
+
+    /*
       Otra fila con el mismo nº de comanda es OTRA ENTREGA. Siempre.
 
       La comanda grande no cabe en un viaje: el transportista va una vez con

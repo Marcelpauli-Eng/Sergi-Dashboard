@@ -42,6 +42,12 @@ botón **Habilitar**):
 > ⚠️ Cuidado: existe una "Directions API" antigua. La que usamos es
 > **Routes API**, la nueva.
 
+Y una cuarta, **opcional**: **Google Drive API**. Solo hace falta para que
+la app cree sola el full de comandas de un cliente nuevo (Ajustos →
+Facturació → "Crear-li un full"). Sin ella todo lo demás funciona, y si
+alguien pulsa ese botón la app le da el enlace para activarla. Ver el
+paso 12.
+
 ## Paso 3 · Activar la facturación
 
 Las APIs de Maps (Geocoding y Routes) exigen una tarjeta asociada aunque no
@@ -231,6 +237,35 @@ qué hacer. Si sale todo en verde, ya puedes arrancar:
 ```bash
 npm run dev
 ```
+
+## Paso 12 · El full de cada cliente (opcional)
+
+Un cliente con full propio tiene su bossa en el calendario y sus comandas
+se le facturan solo a él. Desde Ajustos → Facturació, en la ficha de un
+cliente ya guardado, hay dos maneras:
+
+- **"Crear-li un full"**: la app crea el documento, le pone la pestaña del
+  mes con los mismos títulos que el principal, lo comparte como Editor con
+  los correos que se escriban (Google les manda el enlace) y lo apunta.
+  Necesita la **Google Drive API** activada (paso 2). El documento queda a
+  nombre de la cuenta de servicio; la oficina es Editora.
+- **"Ja en té un"**: se crea el full a mano en Drive, se comparte como
+  **Editor** con el email de la cuenta de servicio (paso 7) y se pega su
+  enlace. La app comprueba que puede abrirlo y escribir antes de apuntarlo.
+
+> ⚠️ **Google puede no dejar crear fulls a la cuenta de servicio.** Las
+> cuentas de servicio no tienen espacio propio en Drive (a las creadas
+> desde 2025 Google les da 0), y entonces "Crear-li un full" contesta que
+> no hay espacio. No es una avería: se usa "Ja en té un". Si la empresa
+> tiene Google Workspace, la otra salida es una **unidad compartida**:
+> se añade la cuenta de servicio como "Gestor de contenido" de una carpeta
+> de esa unidad y se pone el ID de la carpeta en `GOOGLE_CARPETA_FULLS`.
+> Los fulls se crean allí y gastan el espacio de la unidad.
+
+Si algo falla a medio camino (un correo con el que Google no deja
+compartir, un corte), la app borra el documento que había empezado: o se
+crea todo, o no queda nada. Quitar el full a un cliente ("Treure") no
+borra el documento; solo deja de salir en la app.
 
 ---
 

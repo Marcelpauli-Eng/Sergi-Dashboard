@@ -1,13 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   guardarDatosFacturacion,
   guardarFacturacioAlDocument,
 } from "@/lib/ajustes-factura";
-import type { ClienteFacturacion, DatosFacturacion } from "@/lib/factura";
+import { clauClient, type ClienteFacturacion, type DatosFacturacion } from "@/lib/factura";
+import FullClient, { type EstatFulls } from "@/components/full-client";
 
 /**
  * Los datos que salen impresos en la factura.
@@ -83,6 +84,35 @@ export default function AjustosFacturacio({
   const [esborrany, setEsborrany] = useState<DatosFacturacion>(datos);
   const [desant, setDesant] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // El full de cada cliente guardado: se lee del documento al abrir.
+  const [fulls, setFulls] = useState<EstatFulls | null>(null);
+  const [errorFulls, setErrorFulls] = useState<string | null>(null);
+
+  useEffect(() => {
+    let viu = true;
+    fetch("/api/facturacio/fulls")
+      .then(async (r) => {
+        const dades = (await r.json().catch(() => ({}))) as EstatFulls & { error?: string };
+        if (!r.ok) throw new Error(dades.error ?? `Error ${r.status}`);
+        if (viu) setFulls(dades);
+      })
+      .catch((e: unknown) => {
+        if (viu) {
+          setErrorFulls(
+            `No s'han pogut llegir els fulls dels clients (${e instanceof Error ? e.message : "sense connexió"}).`,
+          );
+        }
+      });
+    return () => {
+      viu = false;
+    };
+  }, []);
+
+  const posarFull = (clau: string, full: string) => {
+    setFulls((f) =>
+      f && { ...f, clients: f.clients.map((c) => (c.clau === clau ? { ...c, full } : c)) },
+    );
+  };
 
   const canviarClient = (
     indice: number,
@@ -220,6 +250,12 @@ export default function AjustosFacturacio({
                   onCanvi={(valor) => canviarClient(i, clau, valor)}
                 />
               ))}
+              <FullClient
+                clau={clauClient(client)}
+                estat={fulls}
+                errorEstat={errorFulls}
+                onFull={posarFull}
+              />
             </div>
           ))}
         </section>

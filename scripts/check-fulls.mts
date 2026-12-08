@@ -6,8 +6,9 @@
  * Ejecuta el código de verdad de lib/sheets —crear el mes, leer, crear y
  * mover comandas, cambiar el número— sobre `SimuladorSheets`, con pestañas
  * creadas, borradas y añadidas a mano como lo haría la oficina. No sustituye
- * probar contra Google: lo que el simulador no imita (tablas, formato) no lo
- * puede ver.
+ * probar contra Google: el simulador imita las reglas de tablas, formato y
+ * fechas que se han comprobado en una copia de la hoja de verdad (ver la
+ * cabecera de `simulador-sheets.mts`), y nada más.
  *
  * Necesita `tsx` y la condición react-server ("server-only"): lib/sheets
  * importa sin extensión, que Node solo no resuelve.
@@ -118,6 +119,11 @@ function muntar() {
   // DIC 26 es una tabla, con la fecha como número (la oficina la teclea).
   sim.posarTaula(OFICINA, "DIC 26", TAULA_DIC);
   for (const f of sim.valors(OFICINA, "DIC 26").slice(2)) f[COL("Data")] = serial(2026, 11, 25);
+  // Y, como en la de verdad, todas sus filas —también las vacías del final—
+  // con formato de fecha "d/MM/yyyy" en Data y Data entrega.
+  for (const c of [COL("Data"), COL("Data entrega")]) {
+    sim.posarFormat(OFICINA, "DIC 26", [TAULA_DIC.fila + 1, TAULA_DIC.fi], [c, c + 1], { numero: "DATA" });
+  }
   // NOV 26, una hoja normal: títulos con color y negrita, fechas con formato
   // de fecha y el desplegable de Estat, en las 30 primeras filas.
   sim.posarFormat(OFICINA, "NOV 26", [0, 1], [0, CAP.length], { fons: MORAT, negreta: true });
@@ -146,21 +152,6 @@ async function prova(nom: string, fn: () => Promise<void>) {
   } catch (error) {
     fallades.push(nom);
     console.log(`  ✗ ${nom}\n      ${String(error instanceof Error ? error.message : error).split("\n").join("\n      ")}`);
-  }
-}
-/**
- * Lo que depende de cómo es la hoja de verdad y no se sabe: no cuenta como
- * fallo, se enseña como pregunta.
- */
-const preguntes: string[] = [];
-async function pregunta(nom: string, fn: () => Promise<void>) {
-  muntar();
-  try {
-    await fn();
-    console.log(`  ✓ ${nom}`);
-  } catch (error) {
-    preguntes.push(nom);
-    console.log(`  ? ${nom}\n      ${String(error instanceof Error ? error.message : error).split("\n").join("\n      ")}`);
   }
 }
 /** Que Google no haya marcado nada de lo que ha escrito la app. */
@@ -486,7 +477,9 @@ await prova("comanda nova a GEN 27: dins la taula, i la data com a data", async 
   const abans = sim.taules(OFICINA, "GEN 27")[0].fi;
   await sheets.crearComanda({ id: "G1", customer: "GENER", address: "C/ Gener 1" }, "GEN 27");
   const [taula] = sim.taules(OFICINA, "GEN 27");
-  assert.equal(taula.fi, abans + 1, "la taula s'allarga amb la fila nova");
+  // A la primera fila preparada, sota els títols: no cal allargar res.
+  assert.equal(taula.fi, abans, "la taula ja tenia la fila");
+  assert.equal(sim.valors(OFICINA, "GEN 27")[1][COL("Client")], "GENER");
   assert.equal(typeof sim.valors(OFICINA, "GEN 27")[1][COL("Data")], "number", "la data, guardada com a data");
   senseAvisos();
   const [g1] = (await sheets.readSheet("GEN 27")).orders;
@@ -568,11 +561,60 @@ await prova("l'oficina deixa 3 files buides i en Sergi n'afegeix 10 que faltaven
   assert.equal(taula.fi - 19, 3 + 10, "les 3 buides hi segueixen, i les 10 noves a sobre");
 });
 
-await pregunta("l'oficina omple TOTES les files buides de la taula i l'app n'afegeix una: queda dins?", async () => {
+await prova("l'oficina omple TOTES les files buides de la taula i l'app n'afegeix una: queda dins", async () => {
+  // Vist en una còpia de la fulla de veritat: Google allarga la taula.
   const dic = sim.valors(OFICINA, "DIC 26");
   for (let f = 5; f < 22; f++) dic[f] = fila(`O${f}`, `OFICINA ${f}`);
   await sheets.crearComanda({ id: "D99", customer: "APP", address: "C/ App 1" }, "DIC 26");
   senseAvisos();
+  assert.equal(sim.taules(OFICINA, "DIC 26")[0].fi, 23);
+  assert.equal(sim.format(OFICINA, "DIC 26", 22, COL("Data"))?.numero, "DATA", "la data, amb format");
+});
+
+// ── Lo que se ha visto en una copia de la hoja de verdad ───────────────────
+/** Cómo ve la oficina la celda: lo que devuelve Google sin UNFORMATTED_VALUE. */
+async function comEsVeu(doc: string, a1: string): Promise<unknown> {
+  const r = await sim.fetch(`https://sheets.googleapis.com/v4/spreadsheets/${doc}/values/${encodeURIComponent(a1)}`);
+  return ((await r.json()) as { values?: unknown[][] }).values?.[0]?.[0];
+}
+
+await prova("mes nou: la data de les comandes que crea l'app es veu com a data, no 46363", async () => {
+  await sheets.crearSeguentFull("GEN 27");
+  for (const [i, nom] of ["PRIMERA", "SEGONA", "TERCERA"].entries()) {
+    await sheets.crearComanda({ id: `G${i}`, customer: nom, address: "C/ Gener 1" }, "GEN 27");
+  }
+  for (const fila of [2, 3, 4]) {
+    const vista = await comEsVeu(OFICINA, `'GEN 27'!A${fila}`);
+    assert.match(String(vista), /^\d{1,2}\/\d{2}\/\d{4}$/, `la fila ${fila} enseña "${vista}"`);
+  }
+  senseAvisos();
+});
+
+await prova("comanda nova amb adreça del cercador: el punt va a la fulla com a número", async () => {
+  // Les coordenades de Google, amb set decimals com arriben de veritat.
+  const lloc = { placeId: "ChIJ-pt", address: "Carrer Major, 3", city: "08001 Barcelona", lat: 41.3850639, lng: 2.1734035 };
+  await sheets.crearComanda({ id: "PT1", customer: "PUNT", address: lloc.address, city: lloc.city }, "DIC 26", lloc);
+  const f = sim.valors(OFICINA, "DIC 26").find((r) => r[COL("Nº Comanda")] === "PT1")!;
+  assert.equal(f[COL("_lat")], 41.3850639, `a la fulla hi ha ${f[COL("_lat")]}`);
+  assert.equal(f[COL("_lng")], 2.1734035, `a la fulla hi ha ${f[COL("_lng")]}`);
+  const o = (await sheets.readSheet("DIC 26")).orders.find((x) => x.codi === "PT1");
+  assert.deepEqual([o?.lat, o?.lng], [41.3850639, 2.1734035]);
+});
+
+await prova("una segona part hereta el punt de la primera, com a número", async () => {
+  const f = sim.valors(OFICINA, "DIC 26")[2];
+  f[COL("_lat")] = 41.3850639; f[COL("_lng")] = 2.1734035;
+  await sheets.crearComanda({ id: "D1", measures: "2a part", afegirPart: true }, "DIC 26");
+  const parts = sim.valors(OFICINA, "DIC 26").filter((r) => r[COL("Nº Comanda")] === "D1");
+  assert.equal(parts.length, 2);
+  assert.deepEqual([parts[1][COL("_lat")], parts[1][COL("_lng")]], [41.3850639, 2.1734035]);
+});
+
+await prova("coordenades fetes malbé a la fulla (413850639): no es fan servir, es tornen a buscar", async () => {
+  const f = sim.valors(OFICINA, "DIC 26")[2];
+  f[COL("_lat")] = 413850639; f[COL("_lng")] = 21734035;
+  const d1 = (await sheets.readSheet("DIC 26")).orders.find((o) => o.codi === "D1");
+  assert.deepEqual([d1?.lat, d1?.lng], [null, null]);
 });
 
 // ── Lo que ha salido recorriendo la app entera (scripts/e2e) ───────────────
@@ -658,9 +700,6 @@ await prova("canviar el número d'una comanda de Bricomuebles: l'id porta la bos
   assert.equal((await sheets.readImportes()).get(despres.orders[0].id), 10);
 });
 
-if (preguntes.length > 0) {
-  console.log(`\n? ${preguntes.length} coses que depenen de com és la fulla de veritat:\n  - ${preguntes.join("\n  - ")}`);
-}
 console.log(
   fallades.length === 0
     ? "✓ scripts/check-fulls.mts — fulls contra el simulador"

@@ -97,9 +97,10 @@ export function parseClients(filas: unknown[][]): ClienteFacturacion[] {
 /**
  * Columna H: la hoja de comandas de ese cliente, URL o ID.
  *
- * La rellena el programador a mano, en el documento. La app no la enseña en
- * ninguna pantalla: quien usa la app no tiene por qué saber que hay hojas.
- * Con ella puesta, ese cliente tiene su propia bossa en el calendario.
+ * La escribe la app desde Ajustos → Facturació, al crearle el full o al
+ * pegar el enlace de uno que ya existe (ver lib/sheets/fulls-clients.ts), y
+ * se puede seguir pegando a mano en el documento. Con ella puesta, ese
+ * cliente tiene su propia bossa en el calendario.
  */
 export const COL_FULL = 7;
 

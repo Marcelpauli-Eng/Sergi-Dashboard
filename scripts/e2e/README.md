@@ -16,6 +16,7 @@ scripts/e2e/arrencar.sh && node scripts/e2e/t5-cobraments.mjs   # emetre, enviad
 scripts/e2e/arrencar.sh && node scripts/e2e/t6-adreces.mjs      # cercador d'adreces (Places)
 E2E_VOLUM=1 scripts/e2e/arrencar.sh && node scripts/e2e/t7-volum.mjs          # 120 pestanyes, 500 comandes més
 E2E_LENT="NOV 26" scripts/e2e/arrencar.sh && node scripts/e2e/t8-canvis-de-mes.mjs   # canviar de mes, i app ↔ fulla
+scripts/e2e/arrencar.sh && node scripts/e2e/t9-fulls-clients.mjs  # crear el full d'un client, enllaçar-ne un, i els errors de Google
 ```
 
 `E2E_VOLUM=1` afegeix anys d'història i 500 comandes al mes; `E2E_LENT` fa

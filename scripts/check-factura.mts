@@ -21,6 +21,8 @@ import {
   paginar,
   parseImporte,
   parseImportesFactura,
+  partirComandesFactura,
+  unirComandesFactura,
   LINEAS_POR_PAGINA,
   type LineaFactura,
 } from "../lib/factura.ts";
@@ -183,6 +185,31 @@ console.log("\x1b[32m✓\x1b[0m Los números de la factura cuadran");
   const importes = [1000, 1, 2000.5, 100, 3000, 0.05];
   const celda = importes.map((i) => i.toFixed(2).replace(".", ",")).join("; ");
   assert.deepEqual(parseImportesFactura(celda), importes, "la ida y vuelta no cuadra");
+}
+
+// Las comandas de una factura, en una celda. Un número de comanda con una
+// coma dentro ("C1, C2" existe) partía la lista en una más que importes, y
+// cada línea se quedaba con el importe de la de al lado.
+{
+  const ida = (comandes: string[]) => partirComandesFactura(unirComandesFactura(comandes));
+  for (const comandes of [
+    ["748", "748 (1/3)", "C260500748W"],
+    ["C1, C2", "C3"],
+    ["A;B", "C1, C2", "D"],
+    ["1308.008899"],
+    ["SANT CELONI", "GRANOLLERS ( PORTA )"],
+    ["C261001474/1480", "1.308.008.899"],
+  ]) {
+    const esperat = comandes.map((c) => (c.includes(";") && comandes.some((x) => x.includes(",")) ? c.replace(/;/g, ",") : c));
+    assert.deepEqual(ida(comandes), esperat, `les comandes ${comandes.join(" | ")} no tornen igual`);
+  }
+  // Sin comas dentro, como siempre: las facturas ya emitidas se leen igual.
+  assert.equal(unirComandesFactura(["748", "749"]), "748, 749");
+  assert.deepEqual(partirComandesFactura("748, 749"), ["748", "749"]);
+  // Una antigua con un número con ";" (se guardó con ",").
+  assert.deepEqual(partirComandesFactura("A;B, C"), ["A;B", "C"]);
+  // La que tiene una coma dentro lleva la marca delante.
+  assert.equal(unirComandesFactura(["C1, C2", "C3"]), "; C1, C2; C3");
 }
 
 // Una comanda partida en varios viajes: cada parte va a su línea y se lee
