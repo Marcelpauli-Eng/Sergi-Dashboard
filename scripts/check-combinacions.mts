@@ -456,6 +456,23 @@ await prova("buidar DIC 26 movent-ho tot i crear-hi una comanda nova: cau dins l
   senseAvisos();
 });
 
+await prova("moure'n més de les que caben a un mes nou buit: totes dins la taula i la data com a data", async () => {
+  // GEN 27 es copia de DIC 26 amb les seves files (9) buides; després
+  // DIC 26 creix i se n'hi mouen 11.
+  await gener();
+  for (let i = 0; i < 6; i++) await sheets.crearComanda({ id: `MES-${i}`, customer: "+34 6" }, "DIC 26");
+  const ids = (await sheets.readSheet("DIC 26")).orders.map((o) => o.id);
+  assert.ok(ids.length > sim.taules(OFICINA, "GEN 27")[0].fi - 1, "la prova no omple la taula");
+  await sheets.moureComandes(ids, "GEN 27", "DIC 26");
+  dinsLaTaula(OFICINA, "GEN 27");
+  const vist = await vista(OFICINA, "GEN 27");
+  for (let i = 1; i <= ids.length; i++) {
+    assert.match(String(vist[i]?.[COL("Data")]), /^\d{1,2}\/\d{2}\/\d{4}$/, `la fila ${i + 1} ensenya "${vist[i]?.[COL("Data")]}"`);
+  }
+  assert.equal((await sheets.readSheet("GEN 27")).orders.length, ids.length);
+  senseAvisos();
+});
+
 await prova("les files de l'oficina en un mes passat (OCT 26) es mouen i tornen igual", async () => {
   // Tecleado como lo hace la oficina: Google convierte lo que convierte.
   for (const doc of [OFICINA, SEGON, GREEN, SAINT]) {

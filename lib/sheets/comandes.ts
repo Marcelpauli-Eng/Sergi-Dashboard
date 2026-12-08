@@ -60,8 +60,8 @@ export interface SheetSnapshot {
  * que adivinar; sigue siendo `:append` para que añada filas si la pestaña
  * está llena.
  */
-function filaLliure(snapshot: SheetSnapshot): string {
-  return range(`A${snapshot.files + 1}:ZZ`, snapshot.sheetTab);
+function filaLliure(snapshot: SheetSnapshot, mes = 0): string {
+  return range(`A${snapshot.files + 1 + mes}:ZZ`, snapshot.sheetTab);
 }
 
 /**
@@ -78,13 +78,29 @@ function filaLliure(snapshot: SheetSnapshot): string {
  * su formato y dentro de la tabla: ahí se escribe encima, sin insertar.
  * Google sigue buscando el hueco libre igual —si la oficina acaba de
  * escribir en esa fila, va a la siguiente— y si no hubiera filas, las añade.
+ *
+ * Pero solo la PRIMERA. Escribir encima no alarga la tabla, y al mover a un
+ * mes nuevo más comandas que filas preparadas tiene (once a un GEN 27 de
+ * nueve), las que sobraban caían debajo, fuera de la tabla. Las demás se
+ * insertan debajo de esa primera: copian su formato —la fecha se ve como
+ * fecha— y la tabla crece con ellas.
  */
-function afegirFiles(snapshot: SheetSnapshot): string {
-  const senseComandes = snapshot.files <= snapshot.filaTitols;
-  return (
-    `/values/${encodeURIComponent(filaLliure(snapshot))}:append` +
-    `?valueInputOption=USER_ENTERED&insertDataOption=${senseComandes ? "OVERWRITE" : "INSERT_ROWS"}`
-  );
+async function afegirFiles(snapshot: SheetSnapshot, files: unknown[][]): Promise<void> {
+  const append = (mes: number, valors: unknown[][], insertar: boolean) =>
+    sheetsFetch(
+      `/values/${encodeURIComponent(filaLliure(snapshot, mes))}:append` +
+        `?valueInputOption=USER_ENTERED&insertDataOption=${insertar ? "INSERT_ROWS" : "OVERWRITE"}`,
+      { method: "POST", body: JSON.stringify({ values: valors }) },
+      snapshot.origen.sheetId,
+    );
+  if (files.length === 0) return;
+  if (snapshot.files > snapshot.filaTitols) {
+    await append(0, files, true);
+    return;
+  }
+  const [primera, ...resta] = files;
+  await append(0, [primera], false);
+  if (resta.length > 0) await append(1, resta, true);
 }
 
 /**
@@ -654,11 +670,7 @@ export async function crearComanda(
     lloc ? await ensureManagedColumns(snapshot) : snapshot.headerMap,
   );
 
-  await sheetsFetch(
-    afegirFiles(snapshot),
-    { method: "POST", body: JSON.stringify({ values: [valores] }) },
-    origen.sheetId,
-  );
+  await afegirFiles(snapshot, [valores]);
 
   return {
     sheetTab: snapshot.sheetTab ?? "",
@@ -942,11 +954,7 @@ export async function moureComandes(
     );
   }
 
-  await sheetsFetch(
-    afegirFiles(destiSnapshot),
-    { method: "POST", body: JSON.stringify({ values: noves }) },
-    origen.sheetId,
-  );
+  await afegirFiles(destiSnapshot, noves);
 
   const gid = await idPestanya(origen.sheetId, tabOrigen);
   if (gid === null) throw new ErrorAccionable(`No trobo el full ${tabOrigen} per esborrar-les.`);
@@ -1054,11 +1062,7 @@ export async function esborrarComanda(
 export async function restaurarComanda(id: string, full: string, fila: unknown[]): Promise<void> {
   const origen = await origenDe(id);
   const snapshot = await readSheet(full, origen);
-  await sheetsFetch(
-    afegirFiles(snapshot),
-    { method: "POST", body: JSON.stringify({ values: [fila] }) },
-    origen.sheetId,
-  );
+  await afegirFiles(snapshot, [fila]);
 }
 
 /** Lo que se guarda de una comanda ya geocodificada. */
