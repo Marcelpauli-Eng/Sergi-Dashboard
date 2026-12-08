@@ -41,7 +41,10 @@ await pas(page, "emetre factura a WINKAPLAST (el client per defecte)", async () 
 await pas(page, "no es pot facturar dues vegades la mateixa comanda", async () => {
   await inici(page);
   await page.getByRole("button", { name: /Factures/ }).first().click(); await page.waitForTimeout(2500);
-  await page.getByRole("button", { name: "Generar factura" }).click(); await page.waitForTimeout(2000);
+  const generar = page.getByRole("button", { name: "Generar factura" });
+  // Si ja no queda res per facturar, el botó surt desactivat: és el que volem.
+  if (await generar.isDisabled()) { nota("OK", "les ja facturades no es tornen a oferir (res per facturar, botó desactivat)"); return; }
+  await generar.click(); await page.waitForTimeout(2000);
   const txt = await page.locator("body").innerText();
   if (/C26110001|C26110002/.test(txt) && /Emetre factura · [1-9]/.test(txt)) nota("BUG", "les comandes ja facturades es tornen a oferir per facturar");
   else nota("OK", "les ja facturades no es tornen a oferir");
